@@ -73,6 +73,7 @@ interface PlaybackView {
   solutionUrl: string | null
   solutionKey?: string
   fileName?: string
+  comment?: string | null
   puzzleId: string
   puzzleName: string
 }
@@ -118,6 +119,7 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
         url: playingRecord.gif,
         title: playingRecord.fullFormattedScore ?? playingRecord.smartFormattedScore ?? '',
         solutionUrl: playingRecord.solution,
+        comment: playingRecord.comment,
         puzzleId: playingRecord.puzzle.id,
         puzzleName: playingRecord.puzzle.displayName,
       }

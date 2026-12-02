@@ -261,3 +261,52 @@ test('a hidden viewer makes no author request and local solutions never show rem
   await dom.render({open: true});
   assert.equal(fetch.mock.callCount(), 1);
 });
+
+for (const comment of [undefined, null, '', '   \n ']) {
+  test(`no comment block for ${JSON.stringify(comment)}`, async t => {
+    const dom = await viewer(t, {comment});
+    assert.equal(dom.container.querySelector('.gif-viewer-comment'), null);
+  });
+}
+
+test('a single-line comment renders clamped in the header without a toggle', async t => {
+  const dom = await viewer(t, {comment: 'Can comments be added now?'});
+  const text = dom.container.querySelector('.gif-viewer-comment-text');
+  assert.ok(text.closest('.gif-viewer-header'), 'the comment belongs to the header');
+  assert.equal(text.textContent, 'Can comments be added now?');
+  assert.ok(text.className.includes('gif-viewer-comment-text--clamped'));
+  assert.equal(dom.container.querySelector('.gif-viewer-comment-toggle'), null);
+});
+
+test('a multi-line comment collapses to one line and expands/collapses on click', async t => {
+  const dom = await viewer(t);
+  // happy-dom has no layout: fake the overflow a clamped second line would cause.
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', {configurable: true, get: () => 54});
+  const comment = 'First line\nSecond line';
+  await dom.render({comment});
+  const text = dom.container.querySelector('.gif-viewer-comment-text');
+  assert.equal(text.textContent, comment);
+  assert.ok(text.className.includes('gif-viewer-comment-text--clamped'));
+  const toggle = dom.button('Expand');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  await dom.click('Expand');
+  assert.ok(!dom.container.querySelector('.gif-viewer-comment-text').className.includes('--clamped'));
+  assert.equal(dom.button('Collapse').getAttribute('aria-expanded'), 'true');
+  await dom.click('Collapse');
+  assert.ok(dom.container.querySelector('.gif-viewer-comment-text').className.includes('--clamped'));
+  assert.equal(dom.button('Expand').getAttribute('aria-expanded'), 'false');
+  await act(async () => dom.container.querySelector('.gif-viewer-comment-text').click());
+  assert.equal(dom.button('Collapse').getAttribute('aria-expanded'), 'true', 'clicking the text also expands');
+});
+
+test('switching records resets the expanded comment state', async t => {
+  const dom = await viewer(t);
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', {configurable: true, get: () => 54});
+  await dom.render({comment: 'First comment\nmore'});
+  await dom.click('Expand');
+  await dom.render({comment: 'Second comment\nmore'});
+  const text = dom.container.querySelector('.gif-viewer-comment-text');
+  assert.equal(text.textContent, 'Second comment\nmore');
+  assert.ok(text.className.includes('--clamped'));
+  assert.equal(dom.button('Expand').getAttribute('aria-expanded'), 'false');
+});

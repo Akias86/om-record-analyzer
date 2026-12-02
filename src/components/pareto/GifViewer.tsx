@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPlayerClient, type PlayerClient, type PlayerError, type PlayerState } from '../../lib/player/client.js'
 import { fetchPlayerUrl } from '../../api/config'
 import { fetchRecordAuthor } from '../../api/recordAuthor'
@@ -17,6 +17,7 @@ interface GifViewerProps {
   solutionUrl: string | null
   solutionKey?: string
   fileName?: string
+  comment?: string | null
   puzzleId: string | null
   puzzleName: string | null
   onClose: () => void
@@ -47,7 +48,7 @@ function isPlayerAbort(error: unknown): boolean {
   return code === 'ABORTED' || code === 'DISPOSED' || (error as Error | null)?.name === 'AbortError'
 }
 
-export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName, puzzleId, puzzleName, onClose, playerUrl }: GifViewerProps) {
+export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName, comment, puzzleId, puzzleName, onClose, playerUrl }: GifViewerProps) {
   const hasSolution = !!(solutionKey || solutionUrl)
   const filename = fileName ?? solutionFilename(puzzleName, title)
   const backdropRef = useRef<HTMLDivElement>(null)
@@ -405,6 +406,7 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
   )
 
   const commitTime = formatCommitTime(author?.committedAt)
+  const commentText = comment?.trim() ? comment : null
 
   return (
     <div ref={backdropRef} className="gif-viewer-backdrop solution-player-backdrop" hidden={!open} onClick={onClose}>
@@ -422,6 +424,7 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
             )}
           </div>
           <button type="button" className="gif-viewer-close" onClick={onClose} aria-label="Close">{'\u00D7'}</button>
+          {commentText && <RecordComment key={commentText} text={commentText} />}
         </div>
         <div className="solution-player-body">
           <iframe ref={iframeRef} title={`${title} — real-time solution`} className="solution-player-iframe" hidden={showRecording} sandbox="allow-scripts allow-same-origin" />
@@ -485,6 +488,36 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
           {footerStatus}
         </div>
       </div>
+    </div>
+  )
+}
+
+function RecordComment({ text }: { text: string }) {
+  const textRef = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [multiline, setMultiline] = useState(false)
+  useLayoutEffect(() => {
+    const node = textRef.current
+    if (!node || expanded) return
+    const measure = () => setMultiline(node.scrollHeight > node.clientHeight + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [expanded])
+  const toggle = () => setExpanded((value) => !value)
+  return (
+    <div className={`gif-viewer-comment${multiline ? ' gif-viewer-comment--expandable' : ''}`}>
+      <div
+        ref={textRef}
+        className={`gif-viewer-comment-text${expanded ? '' : ' gif-viewer-comment-text--clamped'}`}
+        onClick={multiline ? toggle : undefined}
+      >{text}</div>
+      {multiline && (
+        <button type="button" className="gif-viewer-comment-toggle" aria-expanded={expanded} onClick={toggle}>
+          {expanded ? 'Collapse' : 'Expand'}
+        </button>
+      )}
     </div>
   )
 }

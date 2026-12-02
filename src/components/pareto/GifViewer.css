@@ -19,6 +19,8 @@
 .solution-player-panel > .gif-viewer-header {
   flex: none;
   min-width: 0;
+  /* The comment block wraps onto its own row below the title. */
+  flex-wrap: wrap;
 }
 
 .gif-viewer-heading {
@@ -47,6 +49,55 @@
 
 .gif-viewer-author-time {
   color: var(--text);
+}
+
+.gif-viewer-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-basis: 100%;
+  min-width: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gif-viewer-comment-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gif-viewer-comment-text--clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gif-viewer-comment--expandable .gif-viewer-comment-text {
+  cursor: pointer;
+}
+
+.gif-viewer-comment-toggle {
+  flex: none;
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.gif-viewer-comment-toggle:hover {
+  text-decoration: underline;
+}
+
+.gif-viewer-comment-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .solution-player-panel .gif-viewer-title {

@@ -46,6 +46,7 @@ export interface OmRecordDTO {
   solution: string | null
   categoryIds: string[] | null
   smartFormattedCategories: string | null
+  comment: string | null
   lastModified: string | null
   author: string | null
 }
