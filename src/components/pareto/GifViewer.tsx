@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
-import { Collapsible } from '@astryxdesign/core/Collapsible'
-import { HStack } from '@astryxdesign/core/HStack'
+import { ChevronRight, X } from 'lucide-react'
 import { Text } from '@astryxdesign/core/Text'
 import { createPlayerClient, type PlayerClient, type PlayerError, type PlayerState } from '../../lib/player/client.js'
 import { fetchPlayerUrl } from '../../api/config'
@@ -89,7 +87,7 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
   filenameRef.current = filename
   puzzleNameRef.current = puzzleName
   useEscapeKey(backdropRef, onClose, open)
-  usePlayerLayout(backdropRef, panelRef, open)
+  usePlayerLayout(backdropRef, panelRef, open, `${commentOpen}|${comment ?? ''}|${title}|${state?.playing}|${state?.victoryCycle}|${state?.analysisStatus}|${reason}|${actionError}|${fallback}|${recording}`)
 
   const rememberBytes = useCallback((key: string, bytes: ArrayBuffer) => {
     if (bytes.byteLength > 8 * 1024 * 1024) return
@@ -396,22 +394,19 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
           <div className="gif-viewer-heading">
             <div className="gif-viewer-title">{title}</div>
             {comment ? (
-              <Collapsible
-                isOpen={commentOpen}
-                onOpenChange={setCommentOpen}
-                chevronPosition="start"
-                className="gif-viewer-comment solution-player-comment"
-                trigger={
-                  <HStack gap={2} vAlign="center" className="solution-player-comment-trigger">
-                    <Text type="supporting">Comment</Text>
-                    {!commentOpen && (
-                      <Text type="supporting" maxLines={1} className="solution-player-comment-preview">{comment}</Text>
-                    )}
-                  </HStack>
-                }
+              <button
+                type="button"
+                className="solution-player-comment"
+                aria-expanded={commentOpen}
+                onClick={() => setCommentOpen(v => !v)}
               >
-                <Text className="solution-player-comment-body">{comment}</Text>
-              </Collapsible>
+                <ChevronRight size={14} aria-hidden="true" />
+                <Text
+                  type="supporting"
+                  maxLines={commentOpen ? undefined : 1}
+                  className={commentOpen ? 'solution-player-comment-full' : 'solution-player-comment-preview'}
+                >{comment}</Text>
+              </button>
             ) : null}
           </div>
           <button type="button" className="gif-viewer-close" onClick={onClose} aria-label="Close">

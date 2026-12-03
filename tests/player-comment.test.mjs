@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createElement as h} from 'react';
+import {act, createElement as h} from 'react';
 import {createDom} from './helpers/dom.mjs';
 import {importTs} from './helpers/import-ts.mjs';
 
@@ -40,11 +40,28 @@ function shimStorage(dom, t) {
   t.after(() => { if (mmOrig) Object.defineProperty(globalThis, 'matchMedia', mmOrig); else delete globalThis.matchMedia; });
 }
 
-// The comment-present path (collapsed bar, preview, expansion) is verified in
-// a real browser: Astryx Collapsible's motion engine cannot run under happy-dom.
-test('no comment renders no collapsible', async t => {
+test('no comment renders no comment row', async t => {
   const dom = createDom(t);
   shimStorage(dom, t);
   await dom.render(h(GifViewer, props({})));
   assert.equal(dom.container.querySelector('.solution-player-comment'), null);
+});
+
+test('comment renders collapsed with a one-line preview and expands on click', async t => {
+  const dom = createDom(t);
+  shimStorage(dom, t);
+  await dom.render(h(GifViewer, props({comment: 'First line\nsecond line'})));
+  const btn = dom.container.querySelector('.solution-player-comment');
+  assert.ok(btn, 'comment row rendered');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.ok(dom.container.querySelector('.solution-player-comment-preview'), 'preview while collapsed');
+  assert.equal(dom.container.querySelector('.solution-player-comment-full'), null);
+  await act(async () => { btn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true})); });
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  const full = dom.container.querySelector('.solution-player-comment-full');
+  assert.ok(full, 'full text while expanded');
+  assert.equal(full.textContent, 'First line\nsecond line');
+  assert.equal(dom.container.querySelector('.solution-player-comment-preview'), null);
+  await act(async () => { btn.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true})); });
+  assert.equal(btn.getAttribute('aria-expanded'), 'false', 'clicking again collapses');
 });

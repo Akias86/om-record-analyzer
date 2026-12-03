@@ -116,21 +116,27 @@
 }
 
 .solution-player-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
   margin-top: 2px;
-}
-
-.solution-player-comment .astryx-collapsible-trigger {
   padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-/* Collapsible's label span keeps an auto flex floor; let the preview clamp. */
-.solution-player-comment .astryx-collapsible-trigger > span {
-  min-width: 0;
+.solution-player-comment svg {
+  flex: none;
+  margin-top: 3px;
+  transition: transform 140ms ease;
 }
 
-.solution-player-comment-trigger {
-  flex: 1;
-  min-width: 0;
+.solution-player-comment[aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 
 .solution-player-comment-preview {
@@ -138,9 +144,10 @@
   min-width: 0;
 }
 
-.solution-player-comment-body {
+.solution-player-comment-full {
   display: block;
-  padding: 2px 0 6px 24px;
+  flex: 1;
+  min-width: 0;
   max-height: 30dvh;
   overflow-y: auto;
   white-space: pre-wrap;
