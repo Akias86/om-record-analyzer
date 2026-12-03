@@ -102,7 +102,9 @@ export function usePuzzleRecords(puzzleId: string | null): PuzzleRecordsData {
     return computeUserFrontierByManifold(puzzleType, leaderboardScores, userItems)
   }, [puzzleType, puzzleUserRecords, records])
 
-  return {
+  // Stable identity: consumers (RecordsTable, ParetoChart) are memoized and
+  // must not re-render on unrelated App state changes (e.g. player open).
+  return useMemo(() => ({
     records,
     recordsReady: recordsPuzzleId !== null && recordsPuzzleId === puzzleId,
     loading,
@@ -111,5 +113,5 @@ export function usePuzzleRecords(puzzleId: string | null): PuzzleRecordsData {
     metrics,
     puzzleUserRecords,
     userFrontierByManifold,
-  }
+  }), [records, recordsPuzzleId, puzzleId, loading, error, puzzleType, metrics, puzzleUserRecords, userFrontierByManifold])
 }

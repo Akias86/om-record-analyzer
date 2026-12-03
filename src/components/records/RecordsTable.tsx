@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -130,7 +130,7 @@ function metricCellText(score: OmScoreDTO | null, key: string): string {
   return v === null ? '–' : formatScoreNumber(v)
 }
 
-export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTableProps) {
+function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTableProps) {
   const [mode, setMode] = useState<TableMode>(() => (loadSetting('om-table:mode', 'v') === 'inf' ? 'inf' : 'v'))
   const [chains, setChains] = useState<ChainMap>(loadChainMap)
   const [flags, setFlags] = useState<Flags>(loadFlags)
@@ -599,3 +599,6 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
     </div>
   )
 }
+
+// 600+ rows: skip reconciliation when App state unrelated to the data changes.
+export default memo(RecordsTable)

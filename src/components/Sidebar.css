@@ -159,3 +159,8 @@
   flex-wrap: wrap;
   gap: 4px;
 }
+
+/* Astryx SideNavItem 展开的子组是 0fr/1fr grid，grid 子项缺 min-width:0，窄侧边栏下嵌套行被 min-content 撑宽、右侧徽章被裁。 */
+.astryx-side-nav [role="group"] > div {
+  min-width: 0;
+}

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { HStack } from '@astryxdesign/core/HStack'
+import { Text } from '@astryxdesign/core/Text'
 import { createPlayerClient, type PlayerClient, type PlayerError, type PlayerState } from '../../lib/player/client.js'
 import { fetchPlayerUrl } from '../../api/config'
 import { fetchRecordAuthor } from '../../api/recordAuthor'
@@ -20,6 +23,7 @@ interface GifViewerProps {
   fileName?: string
   puzzleId: string | null
   puzzleName: string | null
+  comment?: string | null
   onClose: () => void
   /** Override the complete om-render/web-player URL for this viewer. */
   playerUrl?: string
@@ -48,8 +52,11 @@ function isPlayerAbort(error: unknown): boolean {
   return code === 'ABORTED' || code === 'DISPOSED' || (error as Error | null)?.name === 'AbortError'
 }
 
-export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName, puzzleId, puzzleName, onClose, playerUrl }: GifViewerProps) {
+export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName, puzzleId, puzzleName, comment, onClose, playerUrl }: GifViewerProps) {
   const hasSolution = !!(solutionKey || solutionUrl)
+  const [commentOpen, setCommentOpen] = useState(false)
+  // A different record's comment starts collapsed again.
+  useEffect(() => { setCommentOpen(false) }, [comment])
   const filename = fileName ?? solutionFilename(puzzleName, title)
   const backdropRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -344,9 +351,8 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
       setActionError('Could not open the replay viewer popup — try a standard browser (Chrome/Edge/Firefox).')
       return
     }
-    // Sever the popup's opener link (reverse tabnabbing); the handshake's
-    // postMessage and event.source checks keep working without it.
-    child.opener = null
+    // Keep the opener link: the viewer's on_init only registers the load
+    // listener and sends "Hello" when window.opener is set.
     const controller = new AbortController()
     previewAbort.current = controller
     setPreviewPending(true)
@@ -427,6 +433,24 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
             <X size={16} aria-hidden="true" />
           </button>
         </div>
+        {comment ? (
+          <Collapsible
+            isOpen={commentOpen}
+            onOpenChange={setCommentOpen}
+            chevronPosition="start"
+            className="gif-viewer-comment solution-player-comment"
+            trigger={
+              <HStack gap={2} vAlign="center" className="solution-player-comment-trigger">
+                <Text type="supporting">Comment</Text>
+                {!commentOpen && (
+                  <Text type="supporting" maxLines={1} className="solution-player-comment-preview">{comment}</Text>
+                )}
+              </HStack>
+            }
+          >
+            <Text className="solution-player-comment-body">{comment}</Text>
+          </Collapsible>
+        ) : null}
         <div className="solution-player-body">
           <iframe ref={iframeRef} title={`${title} — real-time solution`} className="solution-player-iframe" hidden={showRecording} sandbox="allow-scripts allow-same-origin" />
           {loading && (

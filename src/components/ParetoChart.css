@@ -391,62 +391,6 @@
   flex: 1;
 }
 
-.gif-viewer-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  background: var(--color-overlay, rgba(0, 0, 0, 0.6));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.gif-viewer-panel {
-  display: flex;
-  flex-direction: column;
-  max-width: min(90vw, 720px);
-  max-height: 90vh;
-  background: var(--surface-bg);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-container, 10px);
-  overflow: hidden;
-  box-shadow: var(--shadow-high, 0 12px 40px rgba(0, 0, 0, 0.35));
-}
-
-.gif-viewer-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-bg);
-}
-
-.gif-viewer-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-h);
-}
-
-.gif-viewer-close {
-  border: none;
-  background: none;
-  color: var(--text);
-  font-size: 18px;
-  line-height: 1;
-  padding: 4px 8px;
-  border-radius: var(--radius-element, 6px);
-  cursor: pointer;
-}
-
-.gif-viewer-close:hover {
-  background: var(--sidebar-hover);
-  color: var(--text-h);
-}
-
 .pareto-chart-tooltip-user {
   border-top: 1px dashed var(--border);
   margin-top: 6px;
@@ -511,6 +455,39 @@
   overflow: hidden;
   min-height: 0;
   box-sizing: border-box;
+}
+
+/* Narrow screens: the summary drops below the plot as a collapsed-by-default
+   disclosure instead of stealing 210px of plot width. */
+.pareto-chart-user-summary--narrow {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.pareto-chart-user-summary--narrow .pareto-chart-user-list {
+  max-height: calc(35dvh - 60px);
+}
+
+@media (max-width: 767px) {
+  .pareto-chart-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  /* Keep the plot usable when the legend row and summary stack below it. */
+  .pareto-chart-plot {
+    flex: 1 0 240px;
+  }
+}
+
+.pareto-chart-legend-row {
+  flex-shrink: 0;
+  padding: 0 2px;
+  overflow-x: auto;
+}
+
+.pareto-chart-legend-row > * {
+  flex-shrink: 0;
 }
 
 .pareto-chart-user-summary-header {

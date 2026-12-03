@@ -14,21 +14,22 @@ import { VStack } from '@astryxdesign/core/VStack'
 import { FlaskConical, Sparkles, Trash2, Upload } from 'lucide-react'
 import { getPuzzleTree } from '../api/om'
 import type { CollectionTreeNode } from '../api/om'
+import { PUZZLE_TYPE_LABELS } from '../types'
 import { useUserSolutions } from '../state/userSolutions'
 import { getManifold } from '../lib/manifold'
 import './Sidebar.css'
+
+// iOS Safari (incl. iPadOS desktop mode) has no folder picker: webkitdirectory
+// would break the file input, so fall back to plain multi-file selection.
+export function isIOSDevice(nav: { userAgent: string; platform: string; maxTouchPoints: number }): boolean {
+  return /iP(hone|ad|od)/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1)
+}
 
 interface SidebarProps {
   selectedPuzzleId: string | null
   onSelectPuzzle: (puzzleId: string | null) => void
   expandCollectionId?: string | null
   expandGroupId?: string | null
-}
-
-function shortTypeLabel(type: string): string {
-  if (type === 'PRODUCTION') return 'PROD'
-  if (type === 'POLYMER') return 'POLY'
-  return type
 }
 
 export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollectionId, expandGroupId }: SidebarProps) {
@@ -54,14 +55,15 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
     clear,
   } = useUserSolutions()
   const inputRef = useRef<HTMLInputElement>(null)
+  const ios = useMemo(() => isIOSDevice(navigator), [])
 
   useEffect(() => {
     const el = inputRef.current
-    if (el) {
+    if (el && !ios) {
       el.setAttribute('webkitdirectory', '')
       el.setAttribute('directory', '')
     }
-  }, [])
+  }, [ios])
 
   const handleFiles = useCallback((files: FileList | File[]) => {
     void addFiles(files)
@@ -183,7 +185,7 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
         icon={<Upload size={14} />}
         isLoading={uploading}
         isDisabled={uploading}
-        label={uploading ? `Verifying ${progress?.done ?? 0}/${progress?.total ?? 0}` : 'Upload .solution folder'}
+        label={uploading ? `Verifying ${progress?.done ?? 0}/${progress?.total ?? 0}` : ios ? 'Upload .solution files' : 'Upload .solution folder'}
         onClick={() => { if (!uploading) inputRef.current?.click() }}
       />
       {uploading && progress && progress.total > 0 && (
@@ -323,7 +325,7 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
                   onClick={() => handlePuzzleClick(p.id)}
                   endContent={
                     p.type !== 'NORMAL' ? (
-                      <span className="sidebar-type-tag">{shortTypeLabel(p.type)}</span>
+                      <span className="sidebar-type-tag">{PUZZLE_TYPE_LABELS[p.type] ?? p.type}</span>
                     ) : undefined
                   }
                 />
@@ -366,7 +368,7 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
                           onClick={() => handlePuzzleClick(puz.id)}
                           endContent={
                             puz.type !== 'NORMAL' ? (
-                              <span className="sidebar-type-tag">{shortTypeLabel(puz.type)}</span>
+                              <span className="sidebar-type-tag">{PUZZLE_TYPE_LABELS[puz.type] ?? puz.type}</span>
                             ) : undefined
                           }
                         />

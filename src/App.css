@@ -42,6 +42,14 @@
   flex-shrink: 0;
 }
 
+.app-lazy-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
 .app-workspace-body {
   display: flex;
   flex-direction: column;
@@ -49,6 +57,30 @@
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+  position: relative;
+}
+
+/* Inactive view stays laid out but unpainted: toggling then costs paint only,
+   not a full reflow of 600 rows / 600 points. */
+.app-view-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.app-view-pane[hidden] {
+  display: none;
+}
+
+/* Table keeps its layout while hidden (show = paint only); the chart pane
+   above unrenders via display:none so re-showing costs a fresh render. */
+.app-view-pane--table[hidden] {
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .app-placeholder {
@@ -79,5 +111,11 @@
 @media (max-width: 768px) {
   .app-content {
     padding: var(--spacing-3, 12px) var(--spacing-4, 16px);
+  }
+
+  /* Badges get their own line so a late type badge cannot add a wrap line
+     and shift the workspace (CLS). */
+  .app-page-title {
+    flex-basis: 100%;
   }
 }

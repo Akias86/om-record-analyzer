@@ -18,6 +18,12 @@
   flex-shrink: 0;
 }
 
+/* The mode switch must keep its intrinsic width; the sort text (ellipsis)
+   absorbs all shrinkage, else narrow screens crush @V/@∞ to a few pixels. */
+.records-table-toolbar .astryx-segmented-control {
+  flex-shrink: 0;
+}
+
 .records-table-sort {
   min-width: 0;
   overflow: hidden;
@@ -356,6 +362,9 @@
 }
 
 .category-manager-list {
+  /* Only shrinkable child of the capped flex panel (overflow:auto zeroes its
+     min-size); without this the open syntax reference crushes it to one row. */
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);

@@ -46,6 +46,7 @@ export interface OmRecordDTO {
   solution: string | null
   categoryIds: string[] | null
   smartFormattedCategories: string | null
+  comment?: string | null
   lastModified: string | null
   author: string | null
 }
@@ -84,6 +85,13 @@ export const BOOL_SCORE_KEYS = ['overlap', 'trackless', 'looping'] as const
 export type BoolScoreKey = (typeof BOOL_SCORE_KEYS)[number]
 
 export type BoolFilter = { [K in BoolScoreKey]: 'any' | 'true' | 'false' }
+
+export const PUZZLE_TYPE_LABELS: Record<string, string> = {
+  PRODUCTION: 'PROD',
+  POLYMER_HEIGHT: 'POLY-H',
+  POLYMER_WIDTH: 'POLY-W',
+  POLYMER_SKEW: 'POLY-S',
+}
 
 export const METRIC_LABELS: Record<string, string> = {
   cost: 'Cost',

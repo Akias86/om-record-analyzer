@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react'
 import { Theme } from '@astryxdesign/core/theme'
 import { AppShell } from '@astryxdesign/core/AppShell'
 import { Badge } from '@astryxdesign/core/Badge'
@@ -7,6 +7,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Heading } from '@astryxdesign/core/Heading'
 import { HStack } from '@astryxdesign/core/HStack'
+import { Spinner } from '@astryxdesign/core/Spinner'
 import { TabList, Tab } from '@astryxdesign/core/TabList'
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
@@ -16,9 +17,7 @@ import { ThemeModeContext } from './state/themeMode'
 import type { ThemeMode } from './state/themeMode'
 import { ThemeModeSwitch } from './components/ThemeModeSwitch'
 import Sidebar from './components/Sidebar'
-import ParetoChart from './components/ParetoChart'
 import RecordsTable from './components/records/RecordsTable'
-import TestPage from './test/TestPage'
 import { fetchPuzzleDetail } from './api/om'
 import type { OmPuzzleDetail } from './api/om'
 import { UserSolutionsProvider, useUserSolutions } from './state/userSolutions'
@@ -28,8 +27,20 @@ import { loadSetting, saveSetting } from './lib/settings'
 import { findPlaybackRecord, findUserPlaybackRecord, parseHash, puzzleHash, recordPlaybackTarget } from './lib/routes'
 import type { PlaybackTarget, Route } from './lib/routes'
 import type { OmRecordDTO } from './types'
-import { GifViewer } from './components/pareto/GifViewer'
+import { PUZZLE_TYPE_LABELS } from './types'
 import './App.css'
+
+// Recharts, the player client and the validator page stay out of the entry
+// chunk: the default Records view must not pay their parse cost.
+const ParetoChart = lazy(() => import('./components/ParetoChart'))
+const TestPage = lazy(() => import('./test/TestPage'))
+const GifViewer = lazy(() => import('./components/pareto/GifViewer').then(m => ({ default: m.GifViewer })))
+
+const lazyFallback = (
+  <div className="app-lazy-wrap">
+    <Spinner size="lg" label="Loading..." />
+  </div>
+)
 
 function loadInitialThemeMode(): ThemeMode {
   const saved = loadSetting('om-app:themeMode', 'system')
@@ -38,7 +49,7 @@ function loadInitialThemeMode(): ThemeMode {
 
 function puzzleTypeBadgeVariant(type: string | undefined): 'blue' | 'purple' | 'teal' | 'neutral' {
   if (type === 'PRODUCTION') return 'purple'
-  if (type === 'POLYMER') return 'teal'
+  if (type?.startsWith('POLYMER')) return 'teal'
   if (type === 'NORMAL') return 'blue'
   return 'neutral'
 }
@@ -93,7 +104,9 @@ function App() {
     <Theme theme={analyzerTheme} mode={themeMode}>
       <ThemeModeContext.Provider value={themeContextValue}>
         {route.validator ? (
-          <TestPage />
+          <Suspense fallback={lazyFallback}>
+            <TestPage />
+          </Suspense>
         ) : (
           <UserSolutionsProvider>
             <MainApp
@@ -121,6 +134,7 @@ interface PlaybackView {
   fileName?: string
   puzzleId: string
   puzzleName: string
+  comment?: string | null
 }
 
 interface MainAppProps {
@@ -140,6 +154,11 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
   // fetch lives here so switching tabs doesn't refetch.
   const [view, setView] = useState<MainView>(() =>
     loadSetting('om-app:view', 'table') === 'chart' ? 'chart' : 'table')
+  // Mount the lazy chart on first visit, then keep it alive for instant tabs.
+  const [chartMounted, setChartMounted] = useState(view === 'chart')
+  useEffect(() => {
+    if (view === 'chart') setChartMounted(true)
+  }, [view])
   const shared = usePuzzleRecords(puzzleId)
   const { records: userRecords } = useUserSolutions()
   const playbackReady = playback?.kind === 'user' || (shared.recordsReady && !shared.loading && !shared.error)
@@ -166,6 +185,7 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
         solutionUrl: playingRecord.solution,
         puzzleId: playingRecord.puzzle.id,
         puzzleName: playingRecord.puzzle.displayName,
+        comment: playingRecord.comment ?? null,
       }
     }
     return null
@@ -225,15 +245,19 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
             <header className="app-page-header">
               <div className="app-page-header-top">
                 <VStack gap={0.5} className="app-title-stack">
-                  {detail && (
+                  {detail ? (
                     <Text type="supporting" maxLines={1}>
                       {detail.group.collection.displayName} · {detail.group.displayName}
                     </Text>
+                  ) : (
+                    // Reserve the supporting line so late detail data cannot
+                    // shift the whole workspace down (CLS).
+                    <Text type="supporting" maxLines={1} aria-hidden="true">{'\u00A0'}</Text>
                   )}
                   <HStack gap={2} vAlign="center" wrap="wrap">
-                    <Heading level={1}>{title}</Heading>
+                    <Heading level={1} className="app-page-title">{title}</Heading>
                     {puzzleType && (
-                      <Badge variant={puzzleTypeBadgeVariant(puzzleType)} label={puzzleType} />
+                      <Badge variant={puzzleTypeBadgeVariant(puzzleType)} label={PUZZLE_TYPE_LABELS[puzzleType] ?? puzzleType} />
                     )}
                     <Badge variant="neutral" label={puzzleId} />
                   </HStack>
@@ -284,16 +308,24 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
             )}
 
             <div className="app-workspace-body">
-              {view === 'table' ? (
+              {/* Both views stay mounted once visited: remounting 600 rows /
+                  600 points on every tab switch cost ~200ms per click. */}
+              <div className="app-view-pane app-view-pane--table" hidden={view !== 'table'}>
                 <RecordsTable shared={shared} onPlayRecord={onPlayRecord} onPlayUserSolution={onPlayUserSolution} />
-              ) : (
-                <ParetoChart
-                  puzzleId={puzzleId}
-                  shared={shared}
-                  onPlayRecord={onPlayRecord}
-                  onPlayUserSolution={onPlayUserSolution}
-                  playbackOpen={playbackOpen}
-                />
+              </div>
+              {chartMounted && (
+                <div className="app-view-pane" hidden={view !== 'chart'}>
+                  <Suspense fallback={lazyFallback}>
+                    <ParetoChart
+                      puzzleId={puzzleId}
+                      shared={shared}
+                      onPlayRecord={onPlayRecord}
+                      onPlayUserSolution={onPlayUserSolution}
+                      playbackOpen={playbackOpen}
+                      visible={view === 'chart'}
+                    />
+                  </Suspense>
+                </div>
               )}
             </div>
           </div>
@@ -322,11 +354,13 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
         )}
       </AppShell>
       {playbackView && (
-        <GifViewer
-          {...playbackView}
-          open={playbackOpen}
-          onClose={onClosePlayback}
-        />
+        <Suspense fallback={null}>
+          <GifViewer
+            {...playbackView}
+            open={playbackOpen}
+            onClose={onClosePlayback}
+          />
+        </Suspense>
       )}
     </>
   )

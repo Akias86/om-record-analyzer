@@ -1,4 +1,6 @@
 import { usePlotArea } from 'recharts'
+import { HStack } from '@astryxdesign/core/HStack'
+import { Text } from '@astryxdesign/core/Text'
 import {
   CLASS_COLOR,
   CLASS_ORDER,
@@ -6,21 +8,51 @@ import {
   USER_RED,
 } from './constants'
 
-export function ChartLegend({ hasUserPoints }: { hasUserPoints: boolean }) {
-  const plotArea = usePlotArea()
-  if (!plotArea) return null
-  const items: { key: string; color: string; opacity: number; shape: 'circle' | 'diamond'; label: string }[] =
-    CLASS_ORDER.map((cls) => ({
-      key: cls,
-      color: CLASS_COLOR[cls],
-      opacity: 1,
-      shape: 'circle',
-      label: cls,
-    }))
+interface LegendItem {
+  key: string
+  color: string
+  opacity: number
+  shape: 'circle' | 'diamond'
+  label: string
+}
+
+function legendItems(hasUserPoints: boolean): LegendItem[] {
+  const items: LegendItem[] = CLASS_ORDER.map((cls) => ({
+    key: cls,
+    color: CLASS_COLOR[cls],
+    opacity: 1,
+    shape: 'circle',
+    label: cls,
+  }))
   if (hasUserPoints) {
     items.push({ key: 'user-green', color: USER_GREEN, opacity: 1, shape: 'diamond', label: 'Yours (frontier)' })
     items.push({ key: 'user-red', color: USER_RED, opacity: 1, shape: 'diamond', label: 'Yours (off frontier)' })
   }
+  return items
+}
+
+/** Narrow-screen legend: an HTML row below the plot, so it never covers points. */
+export function ChartLegendRow({ hasUserPoints }: { hasUserPoints: boolean }) {
+  return (
+    <HStack gap={2} wrap="nowrap" className="pareto-chart-legend-row">
+      {legendItems(hasUserPoints).map((it) => (
+        <HStack key={it.key} gap={1} vAlign="center">
+          <svg width={10} height={10} viewBox="-6 -6 12 12" aria-hidden="true">
+            {it.shape === 'diamond'
+              ? <path d="M 0,-5 L 5,0 L 0,5 L -5,0 Z" fill={it.color} />
+              : <circle cx={0} cy={0} r={4.5} fill={it.color} />}
+          </svg>
+          <Text type="supporting" size="xsm">{it.shape === 'circle' ? it.label.charAt(0).toUpperCase() + it.label.slice(1) : it.label}</Text>
+        </HStack>
+      ))}
+    </HStack>
+  )
+}
+
+export function ChartLegend({ hasUserPoints }: { hasUserPoints: boolean }) {
+  const plotArea = usePlotArea()
+  if (!plotArea) return null
+  const items = legendItems(hasUserPoints)
   const padX = 10
   const padY = 7
   const rowH = 17
@@ -44,7 +76,7 @@ export function ChartLegend({ hasUserPoints }: { hasUserPoints: boolean }) {
       {items.map((it, i) => {
         const marker = it.shape === 'diamond'
           ? <path d="M 5,-4.5 L 9.5,0 L 5,4.5 L 0.5,0 Z" fill={it.color} fillOpacity={it.opacity} stroke={it.color} strokeWidth={0.5} />
-          : <circle cx={5} cy={0} r={4.5} fill={it.color} fillOpacity={it.opacity} stroke="var(--chart-point-stroke, rgba(15, 23, 42, 0.4))" strokeWidth={0.75} />
+          : <circle cx={5} cy={0} r={4.5} fill={it.color} fillOpacity={it.opacity} stroke={it.color} strokeWidth={0.5} />
         return (
           <g key={it.key} transform={`translate(${x + padX}, ${y + padY + i * rowH + 9})`}>
             {marker}
