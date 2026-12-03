@@ -8,7 +8,6 @@ export function usePlayerLayout(backdropRef: RefObject<HTMLDivElement | null>, p
     const panel = panelRef.current
     const header = panel?.querySelector<HTMLElement>('.gif-viewer-header')
     const footer = panel?.querySelector<HTMLElement>('.gif-viewer-footer')
-    const comment = panel?.querySelector<HTMLElement>('.solution-player-comment')
     if (!backdrop || !panel || !header || !footer) return
 
     const fit = () => {
@@ -18,7 +17,7 @@ export function usePlayerLayout(backdropRef: RefObject<HTMLDivElement | null>, p
       const borderHeight = parseFloat(panelStyle.borderTopWidth) + parseFloat(panelStyle.borderBottomWidth)
       const availableWidth = backdrop.clientWidth - parseFloat(backdropStyle.paddingLeft) - parseFloat(backdropStyle.paddingRight)
       const availableHeight = backdrop.clientHeight - parseFloat(backdropStyle.paddingTop) - parseFloat(backdropStyle.paddingBottom)
-      const chromeHeight = header.getBoundingClientRect().height + footer.getBoundingClientRect().height + borderHeight + (comment?.getBoundingClientRect().height ?? 0)
+      const chromeHeight = header.getBoundingClientRect().height + footer.getBoundingClientRect().height + borderHeight
       const width = Math.max(0, Math.min(826, availableWidth - borderWidth, (availableHeight - chromeHeight) * 826 / 647))
       // Iframe viewports round to CSS pixels; avoid a fractional-width seam.
       panel.style.width = `${Math.floor(width) + borderWidth}px`

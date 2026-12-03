@@ -48,7 +48,6 @@ export interface OmRecordDTO {
   smartFormattedCategories: string | null
   comment?: string | null
   lastModified: string | null
-  author: string | null
 }
 
 export interface OmMetricDTO {
