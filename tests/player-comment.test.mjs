@@ -40,11 +40,13 @@ function shimStorage(dom, t) {
   t.after(() => { if (mmOrig) Object.defineProperty(globalThis, 'matchMedia', mmOrig); else delete globalThis.matchMedia; });
 }
 
-test('no comment renders no comment row', async t => {
+test('missing and blank comments render no comment row', async t => {
   const dom = createDom(t);
   shimStorage(dom, t);
-  await dom.render(h(GifViewer, props({})));
-  assert.equal(dom.container.querySelector('.solution-player-comment'), null);
+  for (const comment of [undefined, null, '', '  \n ']) {
+    await dom.render(h(GifViewer, props({comment})));
+    assert.equal(dom.container.querySelector('.solution-player-comment'), null);
+  }
 });
 
 test('comment renders collapsed with a one-line preview and expands on click', async t => {

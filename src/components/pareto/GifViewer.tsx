@@ -393,7 +393,7 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
         <div className="gif-viewer-header">
           <div className="gif-viewer-heading">
             <div className="gif-viewer-title">{title}</div>
-            {comment ? (
+            {comment?.trim() ? (
               <button
                 type="button"
                 className="solution-player-comment"
