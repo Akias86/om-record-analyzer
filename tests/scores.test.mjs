@@ -101,6 +101,17 @@ test('custom category L admission uses the explicit flag; bare h∞ uses level/v
   assert.deepEqual([...evaluateCategoryHolders(heightCategory.category, 'NORMAL', [score({heightINF: lv(1, 0.001)}), score({heightINF: lv(0, 1e9)})])], [1]);
 });
 
+test('custom category ties across sources have one leaderboard holder', () => {
+  const parsed = parseCategoryCached('@aV: !O, g');
+  assert.ok(parsed.ok, parsed.error);
+  const candidates = [score({overlap: true}), score(), score(), score()];
+  assert.deepEqual([...evaluateCategoryHolders(parsed.category, 'NORMAL', candidates, 3)], [1]);
+  assert.deepEqual([...evaluateCategoryHolders(parsed.category, 'NORMAL', [score(), score({cost: 39})], 1)], [1]);
+  for (const leaderboardCount of [0, 2]) {
+    assert.deepEqual([...evaluateCategoryHolders(parsed.category, 'NORMAL', [score(), score()], leaderboardCount)], [0, 1]);
+  }
+});
+
 test('over-long and deeply nested expressions are rejected, never crash the parser', () => {
   const nested = '@aV: ' + '('.repeat(20000) + 'true' + ')'.repeat(20000);
   const result = parseCategoryCached(nested);

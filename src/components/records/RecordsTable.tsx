@@ -9,6 +9,7 @@ import { Badge } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Spinner } from '@astryxdesign/core/Spinner'
+import { Token } from '@astryxdesign/core/Token'
 import { Settings2 } from 'lucide-react'
 import { METRIC_LABELS } from '../../types'
 import type { BoolScoreKey, OmRecordDTO, OmScoreDTO } from '../../types'
@@ -190,6 +191,7 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
       scores.push(r.score)
       keys.push(r.id ?? `lb-${i}`)
     })
+    const leaderboardScoreCount = scores.length
     for (const r of shared.puzzleUserRecords) {
       scores.push(r.score)
       keys.push(`user-${r.id}`)
@@ -198,7 +200,7 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
       if (!def.enabled) continue
       const parsed = parseCategoryCached(def.expression)
       if (!parsed.ok) continue
-      const holders = evaluateCategoryHolders(parsed.category, type, scores)
+      const holders = evaluateCategoryHolders(parsed.category, type, scores, leaderboardScoreCount)
       const badge: CustomCategoryBadge = { id: def.id, name: def.name, expression: def.expression }
       for (const idx of holders) {
         const key = keys[idx]
@@ -569,7 +571,7 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
                               className="records-table-cat-chip"
                               title={`Custom category ${badge.name}\n${badge.expression}`}
                             >
-                              {badge.name}
+                              <Token size="sm" label={badge.name} description={badge.expression} />
                             </span>
                           ))}
                         </span>

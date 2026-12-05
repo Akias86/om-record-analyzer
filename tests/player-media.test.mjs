@@ -93,10 +93,10 @@ async function viewer(t, {solutionResponse, ...initial} = {}) {
 
 for (const localFirst of [false, true]) {
   test(`local and remote loads omit retired fields and retain source identity (local first: ${localFirst})`, async t => {
-    const {saveUserSolutionFile, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
+    const {saveUserSolution, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
     // Match the remote URL deliberately: local and remote records must not share a loaded simulation.
     const solutionKey = '/a.solution';
-    await saveUserSolutionFile(solutionKey, new Blob(['local solution']));
+    await saveUserSolution({id: solutionKey, solutionKey}, new Blob(['local solution']));
     t.after(clearUserSolutionFiles);
     const dom = await viewer(t, {solutionKey: localFirst ? solutionKey : undefined});
     const loads = () => dom.posts.filter(message => message.type === 'load');

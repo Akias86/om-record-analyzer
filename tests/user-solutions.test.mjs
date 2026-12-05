@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {importTs} from './helpers/import-ts.mjs';
 
-const {findRecordMatch, loadRecords} = await importTs(new URL('../src/state/userSolutions.tsx', import.meta.url));
+const {findRecordMatch} = await importTs(new URL('../src/state/userSolutions.tsx', import.meta.url));
+const {loadRecords} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
 
 const record = (overrides = {}) => ({
   id: 'r1', puzzleId: 'P007', puzzleType: 'NORMAL', solutionName: 'sol',

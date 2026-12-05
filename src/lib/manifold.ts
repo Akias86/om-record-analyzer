@@ -3,6 +3,11 @@ import { isInfinityScoreKey } from './metrics'
 
 export type OmType = 'NORMAL' | 'POLYMER_HEIGHT' | 'POLYMER_WIDTH' | 'POLYMER_SKEW' | 'PRODUCTION'
 
+export function asOmType(type: string | undefined): OmType | null {
+  return type === 'NORMAL' || type === 'POLYMER_HEIGHT' || type === 'POLYMER_WIDTH' ||
+    type === 'POLYMER_SKEW' || type === 'PRODUCTION' ? type : null
+}
+
 export type MetricId =
   | 'overlap'
   | 'trackless'

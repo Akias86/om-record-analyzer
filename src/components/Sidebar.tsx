@@ -185,7 +185,9 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
         icon={<Upload size={14} />}
         isLoading={uploading}
         isDisabled={uploading}
-        label={uploading ? `Verifying ${progress?.done ?? 0}/${progress?.total ?? 0}` : ios ? 'Upload .solution files' : 'Upload .solution folder'}
+        label={frontierLoading && progress?.done === progress?.total ? 'Checking frontier'
+          : uploading ? `Verifying ${progress?.done ?? 0}/${progress?.total ?? 0}`
+          : ios ? 'Upload .solution files' : 'Upload .solution folder'}
         onClick={() => { if (!uploading) inputRef.current?.click() }}
       />
       {uploading && progress && progress.total > 0 && (

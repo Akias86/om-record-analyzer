@@ -23,6 +23,7 @@ export function PointRecordsModal({ x, y, records, onClose, onPlay }: PointRecor
       onOpenChange={(open) => { if (!open) onClose() }}
       width={540}
       purpose="info"
+      style={{ animationName: 'none' }}
     >
       <DialogHeader
         title={`${records.length} record${records.length === 1 ? '' : 's'} at ${formatTick(x)} / ${formatTick(y)}`}

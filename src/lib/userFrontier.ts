@@ -1,15 +1,16 @@
-import type { OmRecordDTO, OmScoreDTO } from '../types'
-import { fetchRecordsWithStatus } from '../api/om'
-import { manifoldsForType, computeFrontierIndices, supportsScore, partialCompare, type OmType, type MetricId } from './manifold'
+import type { OmScoreDTO } from '../types'
+import { fetchRecordsWithStatus, getPuzzleMeta } from '../api/om'
+import { asOmType, manifoldsForType, supportsScore, partialCompare, type OmType } from './manifold'
 
 interface ScoredUserItem {
   id: string
   puzzleId: string
+  puzzleType: string
   score: OmScoreDTO
   solutionName?: string | null
 }
 
-interface FrontierRecordDetail {
+export interface FrontierRecordDetail {
   id: string
   solutionName: string | null
   puzzleId: string
@@ -27,13 +28,6 @@ export interface FrontierProgressInfo {
   cacheHits: number
 }
 
-function asOmType(type: string | undefined): OmType | null {
-  if (type === 'NORMAL' || type === 'POLYMER_HEIGHT' || type === 'POLYMER_WIDTH' || type === 'POLYMER_SKEW' || type === 'PRODUCTION') {
-    return type
-  }
-  return null
-}
-
 export function computeUserFrontierByManifold(
   puzzleType: OmType,
   leaderboardScores: OmScoreDTO[],
@@ -47,84 +41,35 @@ export function computeUserFrontierByManifold(
   // global domination between user records: when two records tie in a
   // single manifold's dimensions but one is better in dimensions outside
   // that manifold, the better one should win the tie.
-  const allParts: MetricId[] = []
-  const seenParts = new Set<string>()
+  const allParts = [...new Set(manifolds.flatMap((m) => m.scoreParts))]
   for (const m of manifolds) {
-    for (const s of m.scoreParts) {
-      if (!seenParts.has(s)) { seenParts.add(s); allParts.push(s) }
-    }
-  }
-
-  // Sort user items so globally-dominating records come first. This
-  // ensures the EQUAL dedup below keeps the "best" record when multiple
-  // user records tie in a manifold's dimensions but one is objectively
-  // better across all dimensions (e.g. same height/cost/cycles but lower
-  // area and boundingHex). Without this, the tiebreak was arbitrary
-  // (dependent on file-name sort order), so a worse record could appear
-  // green while the better one was red.
-  //
-  // partialCompare treats null metrics as ∞ (worse). For cross-manifold
-  // user-vs-user comparison this is correct: a solution without steady-state
-  // production has null rate/INF, making it globally "worse" than one with
-  // equal shared dims and steady-state scores, so the latter wins the
-  // dedup tie — matching the expectation that it covers more manifolds.
-  const sortedItems = userItems.toSorted((a, b) => {
-    const order = partialCompare(allParts, a.score, b.score)
-    if (order === 'SMALLER') return -1
-    if (order === 'BIGGER') return 1
-    return 0
-  })
-  const userScores = sortedItems.map((u) => u.score)
-  const lbCount = leaderboardScores.length
-  for (const m of manifolds) {
-    const merged = [...leaderboardScores, ...userScores]
-    const frontierDense = computeFrontierIndices(m, merged)
+    const leaderboard = leaderboardScores.filter((score) => supportsScore(m, score))
+    const candidates = userItems.filter(({ score }) => supportsScore(m, score))
     const greenIds = new Set<string>()
-    const greenUserScores: OmScoreDTO[] = []
-    for (const d of frontierDense) {
-      if (d < lbCount) continue
-      const userIdx = d - lbCount
-      const userScore = userScores[userIdx]
-      const equalsLeaderboard = leaderboardScores.some(
-        (lb) => supportsScore(m, lb) && partialCompare(m.scoreParts, userScore, lb) === 'EQUAL',
-      )
-      if (equalsLeaderboard) continue
-      // Deduplicate user-side ties. Only skip the current record when an
-      // already-green record is globally better (BIGGER) or identical
-      // (EQUAL) across ALL dimensions. If they are globally incomparable
-      // (each better in different dimensions), both stay green — they
-      // represent genuinely different trade-offs that happen to tie in
-      // this manifold's subset of dimensions.
-      const equalsOtherUser = greenUserScores.some((gs) => {
-        if (partialCompare(m.scoreParts, userScore, gs) !== 'EQUAL') return false
-        const globalOrder = partialCompare(allParts, userScore, gs)
-        return globalOrder === 'BIGGER' || globalOrder === 'EQUAL'
-      })
-      if (equalsOtherUser) continue
-      greenIds.add(sortedItems[userIdx].id)
-      greenUserScores.push(userScore)
+    for (const candidate of candidates) {
+      if (leaderboard.some((score) => {
+        const order = partialCompare(m.scoreParts, candidate.score, score)
+        return order === 'BIGGER' || order === 'EQUAL'
+      })) continue
+      if (candidates.some((other) => {
+        if (other.id === candidate.id) return false
+        const order = partialCompare(m.scoreParts, candidate.score, other.score)
+        if (order !== 'EQUAL') return order === 'BIGGER'
+        const acrossManifolds = partialCompare(allParts, candidate.score, other.score)
+        return acrossManifolds === 'BIGGER' || (acrossManifolds === 'EQUAL' && other.id < candidate.id)
+      })) continue
+      greenIds.add(candidate.id)
     }
     map.set(m.id, greenIds)
   }
   return map
 }
 
-// Build the frontier detail entries for a single puzzle from its
-// leaderboard records (already fetched). Used both by the batch summary
-// and by the chart view to refresh one puzzle's slice of the summary with
-// freshly fetched (bypass) leaderboard data.
-export function computeFrontierDetailsForPuzzle(
+export function frontierDetailsForPuzzle(
   puzzleId: string,
-  leaderboard: OmRecordDTO[],
   userItems: ScoredUserItem[],
+  byManifold: Map<string, Set<string>>,
 ): FrontierRecordDetail[] {
-  if (userItems.length === 0) return []
-  const type = asOmType(leaderboard[0]?.puzzle.type)
-  if (!type) return []
-  const leaderboardScores = leaderboard
-    .map((r) => r.score)
-    .filter((s): s is OmScoreDTO => s !== null)
-  const byManifold = computeUserFrontierByManifold(type, leaderboardScores, userItems)
   const details: FrontierRecordDetail[] = []
   for (const item of userItems) {
     const manifoldIds: string[] = []
@@ -203,10 +148,16 @@ export async function summarizeUserFrontierPuzzles(
         // burst of N puzzles reuses entries fetched by this or other users.
         const { data: lbRecords, cache } = await fetchRecordsWithStatus(puzzleId, { useCache: true })
         if (cache === 'hit') cacheHits++
-        done++
-        report()
-        result.set(puzzleId, computeFrontierDetailsForPuzzle(puzzleId, lbRecords, items))
+        const type = asOmType(lbRecords[0]?.puzzle.type)
+          ?? asOmType((await getPuzzleMeta(puzzleId).catch(() => undefined))?.type)
+          ?? asOmType(items.find((item) => asOmType(item.puzzleType))?.puzzleType)
+        if (!type) return
+        const scores = lbRecords.flatMap((r) => r.score ? [r.score] : [])
+        const byManifold = computeUserFrontierByManifold(type, scores, items)
+        result.set(puzzleId, frontierDetailsForPuzzle(puzzleId, items, byManifold))
       } catch {
+        // Keep the last known result when the leaderboard is unavailable.
+      } finally {
         done++
         report()
       }

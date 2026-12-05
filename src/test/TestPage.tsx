@@ -149,6 +149,8 @@ export default function TestPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [running, setRunning] = useState(false)
+  const batchActive = useRef(false)
+  const [batchError, setBatchError] = useState(false)
   const [isOver, setIsOver] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -156,6 +158,9 @@ export default function TestPage() {
   const [customRows, setCustomRows] = useState<CustomRow[]>([])
   const [customProgress, setCustomProgress] = useState<{ done: number; total: number } | null>(null)
   const [customRunning, setCustomRunning] = useState(false)
+  const customActive = useRef(false)
+  const [customError, setCustomError] = useState(false)
+  const [puzzleError, setPuzzleError] = useState(false)
   const [isPuzzleOver, setIsPuzzleOver] = useState(false)
   const [isSolOver, setIsSolOver] = useState(false)
   const [detail, setDetail] = useState<DetailState | null>(null)
@@ -180,176 +185,199 @@ export default function TestPage() {
       if (rel && rel.split('/').length - 1 > 1) return false
       return true
     })
-    if (all.length === 0) return
+    if (all.length === 0 || batchActive.current) return
 
+    batchActive.current = true
+    setBatchError(false)
+    setRows([])
+    if (detailSourceRef.current === 'batch') setDetail(null)
     setRunning(true)
     setProgress({ done: 0, total: all.length })
 
-    const puzzleMap = await getPuzzleMap().catch(() => null)
-    const parsed = await Promise.all(
-      all.map(async (file) => {
-        const bytes = new Uint8Array(await file.arrayBuffer())
-        return { bytes, meta: parseSolutionMeta(bytes, puzzleMap) }
-      }),
-    )
-    parsed.sort((a, b) => comparePuzzleId(a.meta.puzzleId, b.meta.puzzleId))
+    try {
+      const puzzleMap = await getPuzzleMap().catch(() => null)
+      const parsed = await Promise.all(
+        all.map(async (file) => {
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          return { bytes, meta: parseSolutionMeta(bytes, puzzleMap) }
+        }),
+      )
+      parsed.sort((a, b) => comparePuzzleId(a.meta.puzzleId, b.meta.puzzleId))
 
-    const inputs: BatchInput[] = []
-    const initial: Row[] = []
-    for (const { bytes, meta } of parsed) {
-      inputs.push({ bytes, puzzleId: meta.puzzleId })
-      initial.push({
-        solutionName: meta.solutionName,
-        puzzleId: meta.puzzleId,
-        puzzleName: meta.puzzleId ? puzzleMap?.get(meta.puzzleId)?.displayName ?? null : null,
-        parts: null,
-        status: meta.puzzleId ? 'pending' : 'skipped',
-        result: null,
-        partial: null,
-      })
+      const inputs: BatchInput[] = []
+      const initial: Row[] = []
+      for (const { bytes, meta } of parsed) {
+        inputs.push({ bytes, puzzleId: meta.puzzleId })
+        initial.push({
+          solutionName: meta.solutionName,
+          puzzleId: meta.puzzleId,
+          puzzleName: meta.puzzleId ? puzzleMap?.get(meta.puzzleId)?.displayName ?? null : null,
+          parts: null,
+          status: meta.puzzleId ? 'pending' : 'skipped',
+          result: null,
+          partial: null,
+        })
+      }
+      setRows(initial)
+
+      const pendingIndices = initial.map((r, i) => (r.status === 'pending' ? i : -1)).filter((i) => i >= 0)
+      setRows((prev) => prev.map((r, i) => (pendingIndices.includes(i) ? { ...r, status: 'verifying' } : r)))
+
+      await verifyBatch(
+        inputs,
+        (index, result) => {
+          const parts = result.passed && result.score
+            ? formatScoreParts(result.score, result.puzzleType ?? undefined)
+            : null
+          const status: RowStatus = result.puzzleId === null ? 'skipped' : 'done'
+          setRows((prev) => prev.map((r, i) => (i === index ? { ...r, parts, status, result } : r)))
+          setDetail((prev) => {
+            if (prev?.rowIndex !== index || detailSourceRef.current !== 'batch') return prev
+            return { ...prev, result, partial: prev.partial }
+          })
+        },
+        (done, total) => setProgress({ done, total }),
+        (index, partial) => {
+          setRows((prev) => prev.map((r, i) => (i === index ? { ...r, partial } : r)))
+          setDetail((prev) => {
+            if (prev?.rowIndex !== index || detailSourceRef.current !== 'batch') return prev
+            return { ...prev, partial }
+          })
+        },
+      )
+    } catch {
+      setBatchError(true)
+    } finally {
+      batchActive.current = false
+      setRunning(false)
     }
-    setRows(initial)
-
-    const pendingIndices = initial.map((r, i) => (r.status === 'pending' ? i : -1)).filter((i) => i >= 0)
-    setRows((prev) => prev.map((r, i) => (pendingIndices.includes(i) ? { ...r, status: 'verifying' } : r)))
-
-    await verifyBatch(
-      inputs,
-      (index, result) => {
-        const parts = result.passed && result.score
-          ? formatScoreParts(result.score, result.puzzleType ?? undefined)
-          : null
-        const status: RowStatus = result.puzzleId === null ? 'skipped' : 'done'
-        setRows((prev) => prev.map((r, i) => (i === index ? { ...r, parts, status, result } : r)))
-        setDetail((prev) => {
-          if (prev?.rowIndex !== index || detailSourceRef.current !== 'batch') return prev
-          return { ...prev, result, partial: prev.partial }
-        })
-      },
-      (done, total) => setProgress({ done, total }),
-      (index, partial) => {
-        setRows((prev) => prev.map((r, i) => (i === index ? { ...r, partial } : r)))
-        setDetail((prev) => {
-          if (prev?.rowIndex !== index || detailSourceRef.current !== 'batch') return prev
-          return { ...prev, partial }
-        })
-      },
-    )
-
-    setRunning(false)
   }, [])
 
   const onDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
     e.preventDefault()
     setIsOver(false)
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleFiles(e.dataTransfer.files)
+      void handleFiles(e.dataTransfer.files)
     }
   }, [handleFiles])
 
   const handlePuzzleFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter((f) => f.name.endsWith('.puzzle'))
     if (files.length === 0) return
-    const puzzleMap = await getPuzzleMap().catch(() => null)
-    const loaded = await Promise.all(
-      files.map(async (file) => {
-        const bytes = new Uint8Array(await file.arrayBuffer())
-        const id = file.name.replace(/\.puzzle$/i, '')
-        const meta = parsePuzzleMeta(bytes)
-        const known = puzzleMap?.get(id)
-        return { id, name: meta.name, puzzleType: customPuzzleType(meta, known?.id === id ? known.type : undefined), bytes }
-      }),
-    )
-    setPuzzles((prev) => {
-      const map = new Map(prev.map((p) => [p.id, p]))
-      for (const p of loaded) map.set(p.id, p)
-      return [...map.values()].sort((a, b) => comparePuzzleId(a.id, b.id))
-    })
+    setPuzzleError(false)
+    try {
+      const puzzleMap = await getPuzzleMap().catch(() => null)
+      const loaded = await Promise.all(
+        files.map(async (file) => {
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          const id = file.name.replace(/\.puzzle$/i, '')
+          const meta = parsePuzzleMeta(bytes)
+          const known = puzzleMap?.get(id)
+          return { id, name: meta.name, puzzleType: customPuzzleType(meta, known?.id === id ? known.type : undefined), bytes }
+        }),
+      )
+      setPuzzles((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]))
+        for (const p of loaded) map.set(p.id, p)
+        return [...map.values()].sort((a, b) => comparePuzzleId(a.id, b.id))
+      })
+    } catch {
+      setPuzzleError(true)
+    }
   }, [])
 
   const handleSolutionFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter((f) => f.name.endsWith('.solution'))
-    if (files.length === 0) return
+    if (files.length === 0 || customActive.current) return
 
     const puzzleMap = new Map(puzzles.map((p) => [p.id, p]))
     if (puzzleMap.size === 0) return
 
+    customActive.current = true
+    setCustomError(false)
+    setCustomRows([])
+    if (detailSourceRef.current === 'custom') setDetail(null)
     setCustomRunning(true)
     setCustomProgress({ done: 0, total: files.length })
 
-    const parsed = await Promise.all(
-      files.map(async (file) => {
-        const bytes = new Uint8Array(await file.arrayBuffer())
-        return { bytes, meta: parseSolutionMeta(bytes) }
-      }),
-    )
-    parsed.sort((a, b) => comparePuzzleId(a.meta.puzzleId, b.meta.puzzleId))
+    try {
+      const parsed = await Promise.all(
+        files.map(async (file) => {
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          return { bytes, meta: parseSolutionMeta(bytes) }
+        }),
+      )
+      parsed.sort((a, b) => comparePuzzleId(a.meta.puzzleId, b.meta.puzzleId))
 
-    setCustomRows(
-      parsed.map(({ meta }) => {
-        const puzzle = meta.puzzleId ? puzzleMap.get(meta.puzzleId) : undefined
-        return {
-          puzzleId: meta.puzzleId,
-          puzzleName: puzzle?.name ?? null,
-          solutionName: meta.solutionName,
-          parts: null,
-          status: puzzle ? 'verifying' : 'skipped',
-          error: puzzle
-            ? null
-            : meta.puzzleId
-              ? `No uploaded puzzle for ID ${meta.puzzleId}`
-              : 'Could not identify puzzle from solution file',
-          result: null,
-          partial: null,
-        }
-      }),
-    )
+      setCustomRows(
+        parsed.map(({ meta }) => {
+          const puzzle = meta.puzzleId ? puzzleMap.get(meta.puzzleId) : undefined
+          return {
+            puzzleId: meta.puzzleId,
+            puzzleName: puzzle?.name ?? null,
+            solutionName: meta.solutionName,
+            parts: null,
+            status: puzzle ? 'verifying' : 'skipped',
+            error: puzzle
+              ? null
+              : meta.puzzleId
+                ? `No uploaded puzzle for ID ${meta.puzzleId}`
+                : 'Could not identify puzzle from solution file',
+            result: null,
+            partial: null,
+          }
+        }),
+      )
 
-    const total = parsed.length
-    let done = 0
-    const finish = (): void => {
-      done++
-      setCustomProgress({ done, total })
-    }
-    await Promise.all(
-      parsed.map(async ({ bytes, meta }, i) => {
-        const puzzle = meta.puzzleId ? puzzleMap.get(meta.puzzleId) : undefined
-        if (!puzzle) {
+      const total = parsed.length
+      let done = 0
+      const finish = (): void => {
+        done++
+        setCustomProgress({ done, total })
+      }
+      await Promise.all(
+        parsed.map(async ({ bytes, meta }, i) => {
+          const puzzle = meta.puzzleId ? puzzleMap.get(meta.puzzleId) : undefined
+          if (!puzzle) {
+            finish()
+            return
+          }
+          const result = await verifyInPool(
+            {
+              puzzleId: meta.puzzleId as string,
+              puzzleType: puzzle.puzzleType,
+              solutionBytes: bytes,
+              puzzleBytes: puzzle.bytes,
+            },
+            (partial) => {
+              setCustomRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, partial } : r)))
+              setDetail((prev) => {
+                if (prev?.rowIndex !== i || detailSourceRef.current !== 'custom') return prev
+                return { ...prev, partial }
+              })
+            },
+          )
+          const parts = result.passed && result.score ? formatScoreParts(result.score, result.puzzleType ?? undefined) : null
+          setCustomRows((prev) =>
+            prev.map((r, idx) =>
+              idx === i
+                ? { ...r, parts, status: 'done', error: result.passed ? null : result.error, result, partial: r.partial ?? null }
+                : r,
+            ),
+          )
+          setDetail((prev) => {
+            if (prev?.rowIndex !== i || detailSourceRef.current !== 'custom') return prev
+            return { ...prev, result, partial: prev.partial }
+          })
           finish()
-          return
-        }
-        const result = await verifyInPool(
-          {
-            puzzleId: meta.puzzleId as string,
-            puzzleType: puzzle.puzzleType,
-            solutionBytes: bytes,
-            puzzleBytes: puzzle.bytes,
-          },
-          (partial) => {
-            setCustomRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, partial } : r)))
-            setDetail((prev) => {
-              if (prev?.rowIndex !== i || detailSourceRef.current !== 'custom') return prev
-              return { ...prev, partial }
-            })
-          },
-        )
-        const parts = result.passed && result.score ? formatScoreParts(result.score, result.puzzleType ?? undefined) : null
-        setCustomRows((prev) =>
-          prev.map((r, idx) =>
-            idx === i
-              ? { ...r, parts, status: 'done', error: result.passed ? null : result.error, result, partial: r.partial ?? null }
-              : r,
-          ),
-        )
-        setDetail((prev) => {
-          if (prev?.rowIndex !== i || detailSourceRef.current !== 'custom') return prev
-          return { ...prev, result, partial: prev.partial }
-        })
-        finish()
-      }),
-    )
-
-    setCustomRunning(false)
+        }),
+      )
+    } catch {
+      setCustomError(true)
+    } finally {
+      customActive.current = false
+      setCustomRunning(false)
+    }
   }, [puzzles])
 
   const onPuzzleDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
@@ -434,7 +462,6 @@ export default function TestPage() {
                 onDragEnter={() => { if (!running) setIsOver(true) }}
                 onDragLeave={() => setIsOver(false)}
                 onDrop={onDrop}
-                onClick={() => { if (!running) inputRef.current?.click() }}
               >
                 <input
                   ref={inputRef}
@@ -442,8 +469,10 @@ export default function TestPage() {
                   accept=".solution"
                   className="tp-file"
                   multiple
-                  onChange={(e) => { if (e.target.files) handleFiles(e.target.files); e.target.value = '' }}
+                  onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = '' }}
                 />
+                <Button type="button" label="Choose solution folder" icon={<FolderUp size={16} />}
+                  isLoading={running} onClick={() => inputRef.current?.click()} />
                 {running ? (
                   <div className="tp-progress-wrap">
                     <div className="tp-drop-main">Verifying… {doneCount}/{total}</div>
@@ -455,14 +484,9 @@ export default function TestPage() {
                       variant="accent"
                     />
                   </div>
-                ) : (
-                  <>
-                    <FolderUp className="tp-drop-icon" strokeWidth={1.6} aria-hidden="true" />
-                    <div className="tp-drop-main">Click to select a folder</div>
-                    <div className="tp-drop-sub">or drag .solution files here</div>
-                  </>
-                )}
+                ) : <Text type="supporting">Or drop solution files here.</Text>}
               </div>
+              {batchError && <Text as="p" role="alert">Could not finish verification. Check that the files are readable and try again.</Text>}
 
               {progress && (
                 <div className="tp-stats">
@@ -520,7 +544,6 @@ export default function TestPage() {
                 onDragEnter={() => setIsPuzzleOver(true)}
                 onDragLeave={() => setIsPuzzleOver(false)}
                 onDrop={onPuzzleDrop}
-                onClick={() => puzzleInputRef.current?.click()}
               >
                 <input
                   ref={puzzleInputRef}
@@ -530,10 +553,11 @@ export default function TestPage() {
                   multiple
                   onChange={(e) => { if (e.target.files) void handlePuzzleFiles(e.target.files); e.target.value = '' }}
                 />
-                <Puzzle className="tp-drop-icon" strokeWidth={1.6} aria-hidden="true" />
-                <div className="tp-drop-main">Click to select .puzzle files</div>
-                <div className="tp-drop-sub">or drag them here</div>
+                <Button type="button" label="Choose custom puzzle files" icon={<Puzzle size={16} />}
+                  onClick={() => puzzleInputRef.current?.click()} />
+                <Text type="supporting">Or drop puzzle files here.</Text>
               </div>
+              {puzzleError && <Text as="p" role="alert">Could not read the puzzle files. Try selecting them again.</Text>}
 
               {puzzles.length > 0 && (
                 <ul className="tp-puzzles">
@@ -552,7 +576,6 @@ export default function TestPage() {
                 onDragEnter={() => { if (!solDisabled) setIsSolOver(true) }}
                 onDragLeave={() => setIsSolOver(false)}
                 onDrop={onSolDrop}
-                onClick={() => { if (!solDisabled) solInputRef.current?.click() }}
               >
                 <input
                   ref={solInputRef}
@@ -562,6 +585,9 @@ export default function TestPage() {
                   multiple
                   onChange={(e) => { if (e.target.files) void handleSolutionFiles(e.target.files); e.target.value = '' }}
                 />
+                <Button type="button" label="Choose custom solution files" icon={<FileArchive size={16} />}
+                  isLoading={customRunning} isDisabled={puzzles.length === 0}
+                  onClick={() => solInputRef.current?.click()} />
                 {customRunning ? (
                   <div className="tp-progress-wrap">
                     <div className="tp-drop-main">Verifying… {cDoneCount}/{cTotal}</div>
@@ -573,16 +599,9 @@ export default function TestPage() {
                       variant="accent"
                     />
                   </div>
-                ) : (
-                  <>
-                    <FileArchive className="tp-drop-icon" strokeWidth={1.6} aria-hidden="true" />
-                    <div className="tp-drop-main">
-                      {puzzles.length === 0 ? 'Load .puzzle files first' : 'Click to select .solution files'}
-                    </div>
-                    <div className="tp-drop-sub">or drag them here</div>
-                  </>
-                )}
+                ) : <Text type="supporting">{solDisabled ? 'Load puzzle files first.' : 'Or drop solution files here.'}</Text>}
               </div>
+              {customError && <Text as="p" role="alert">Could not finish custom verification. Check that the files are readable and try again.</Text>}
 
               {customProgress && (
                 <div className="tp-stats">

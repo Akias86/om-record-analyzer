@@ -124,10 +124,10 @@ for (const boundary of ['puzzle', 'local file', 'close', 'unmount']) {
       ? new Response('', {status: 503}) : new Response(String(url)));
     const initial = {puzzleId: 'P1'};
     if (boundary === 'local file') {
-      const {saveUserSolutionFile, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
+      const {saveUserSolution, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
       // Node has no IndexedDB: these are isolated, in-memory fixtures only.
-      await saveUserSolutionFile('review-local-a', new Blob(['local A']));
-      await saveUserSolutionFile('review-local-b', new Blob(['local B']));
+      await saveUserSolution({id: 'review-local-a', solutionKey: 'review-local-a'}, new Blob(['local A']));
+      await saveUserSolution({id: 'review-local-b', solutionKey: 'review-local-b'}, new Blob(['local B']));
       t.after(clearUserSolutionFiles);
       initial.solutionKey = 'review-local-a';
     }

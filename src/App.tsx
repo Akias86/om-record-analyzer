@@ -103,12 +103,12 @@ function App() {
   return (
     <Theme theme={analyzerTheme} mode={themeMode}>
       <ThemeModeContext.Provider value={themeContextValue}>
-        {route.validator ? (
-          <Suspense fallback={lazyFallback}>
-            <TestPage />
-          </Suspense>
-        ) : (
-          <UserSolutionsProvider>
+        <UserSolutionsProvider>
+          {route.validator ? (
+            <Suspense fallback={lazyFallback}>
+              <TestPage />
+            </Suspense>
+          ) : (
             <MainApp
               puzzleId={route.puzzleId}
               playback={route.playback}
@@ -117,8 +117,8 @@ function App() {
               onPlayUserSolution={playUserSolution}
               onClosePlayback={closePlayback}
             />
-          </UserSolutionsProvider>
-        )}
+          )}
+        </UserSolutionsProvider>
       </ThemeModeContext.Provider>
     </Theme>
   )
@@ -159,12 +159,12 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
   useEffect(() => {
     if (view === 'chart') setChartMounted(true)
   }, [view])
-  const shared = usePuzzleRecords(puzzleId)
-  const { records: userRecords } = useUserSolutions()
-  const playbackReady = playback?.kind === 'user' || (shared.recordsReady && !shared.loading && !shared.error)
+  const shared = usePuzzleRecords(puzzleId, detail?.id === puzzleId ? detail?.type : undefined)
+  const { records: userRecords, recordsLoaded } = useUserSolutions()
+  const playbackReady = playback?.kind === 'user' ? recordsLoaded : (shared.recordsReady && !shared.loading && !shared.error)
   const playingRecord = playbackReady && puzzleId && playback
     ? findPlaybackRecord(shared.records, puzzleId, playback) : undefined
-  const playingUser = puzzleId && playback ? findUserPlaybackRecord(userRecords, puzzleId, playback) : undefined
+  const playingUser = recordsLoaded && puzzleId && playback ? findUserPlaybackRecord(userRecords, puzzleId, playback) : undefined
   const playbackOpen = !!(playingUser?.solutionKey || playingRecord?.gif || playingRecord?.solution)
   const activePlayback = useMemo<PlaybackView | null>(() => {
     if (playingUser?.solutionKey) {
@@ -218,7 +218,7 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
         setExpandCollectionId(d.group.collection.id)
         setExpandGroupId(d.group.id)
       })
-      .catch(() => setDetail(null))
+      .catch(() => { if (!cancelled) setDetail(null) })
     return () => { cancelled = true }
   }, [puzzleId])
 

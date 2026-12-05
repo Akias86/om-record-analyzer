@@ -45,7 +45,9 @@
   flex: 1;
   min-height: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-container, 10px);
+  border-radius: var(--radius-container);
+  /* Clip the native scrollbars to the same corners as the table frame. */
+  clip-path: inset(0 round var(--radius-container));
   background: var(--card-bg);
 }
 
@@ -243,6 +245,10 @@
   text-overflow: ellipsis;
 }
 
+.records-table-td-cat:has(.records-table-cat-chips) {
+  white-space: normal;
+}
+
 .records-table-row:not(.records-table-row-user) .records-table-td-rank {
   color: color-mix(in srgb, var(--text) 68%, var(--bg));
 }
@@ -318,24 +324,34 @@
 }
 
 .records-table-cat-chips {
-  margin-left: 6px;
+  margin-inline-start: var(--spacing-1-5);
   display: inline-flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+  max-inline-size: calc(100% - var(--spacing-1-5));
   vertical-align: middle;
 }
 
-/* Outlined chip, visually distinct from the plain official category text. */
 .records-table-cat-chip {
-  border: 1px solid var(--color-accent, var(--accent));
-  border-radius: var(--radius-inner, 4px);
-  background: var(--accent-bg);
-  color: var(--color-text-accent, var(--accent));
-  padding: 0 5px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 16px;
-  font-family: var(--mono);
-  white-space: nowrap;
+  display: flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+/* Match the info label in the Pareto Chart tooltip and dialog. */
+.records-table-cat-chip > .astryx-token {
+  height: var(--spacing-5);
+  min-height: 1lh;
+  border-radius: var(--radius-full);
+  background-color: var(--color-info);
+  color: var(--color-on-info);
+}
+
+@media (forced-colors: active) {
+  .records-table-cat-chip > .astryx-token {
+    outline: var(--border-width) solid CanvasText;
+    outline-offset: calc(-1 * var(--border-width));
+  }
 }
 
 .category-manager {
@@ -344,15 +360,16 @@
   width: 500px;
   max-width: calc(100vw - 16px);
   max-height: min(72vh, 660px);
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  overflow: clip;
   background: var(--popover-bg);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-container, 12px);
+  border-radius: var(--radius-container);
   box-shadow: var(--shadow-high, 0 12px 32px rgba(0, 0, 0, 0.3));
+}
+
+.category-manager-scroll {
+  gap: 10px;
+  padding: 14px;
 }
 
 .category-manager-header {
@@ -368,7 +385,8 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: var(--radius-element, 8px);
+  border-radius: var(--radius-element);
+  clip-path: inset(0 round var(--radius-element));
   background: var(--muted-bg);
   max-height: 260px;
   overflow: auto;
@@ -557,11 +575,11 @@
   margin: 6px 0 0;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-element, 8px);
+  border-radius: var(--radius-element);
   background: var(--muted-bg);
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.5;
-  overflow: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
