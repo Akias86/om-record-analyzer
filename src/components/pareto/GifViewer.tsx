@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronRight, X } from 'lucide-react'
+import { Text } from '@astryxdesign/core/Text'
 import { createPlayerClient, type PlayerClient, type PlayerError, type PlayerState } from '../../lib/player/client.js'
 import { fetchPlayerUrl } from '../../api/config'
-import { fetchRecordAuthor } from '../../api/recordAuthor'
-import { formatCommitTime, type RecordAuthor } from '../../lib/recordAuthor'
 import { loadSolutionBytes } from '../../lib/player/solution'
 import { useEscapeKey } from './useEscapeKey'
 import { usePlayerLayout } from './usePlayerLayout'
@@ -17,9 +17,9 @@ interface GifViewerProps {
   solutionUrl: string | null
   solutionKey?: string
   fileName?: string
-  comment?: string | null
   puzzleId: string | null
   puzzleName: string | null
+  comment?: string | null
   onClose: () => void
   /** Override the complete om-render/web-player URL for this viewer. */
   playerUrl?: string
@@ -48,8 +48,11 @@ function isPlayerAbort(error: unknown): boolean {
   return code === 'ABORTED' || code === 'DISPOSED' || (error as Error | null)?.name === 'AbortError'
 }
 
-export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName, comment, puzzleId, puzzleName, onClose, playerUrl }: GifViewerProps) {
+export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName, puzzleId, puzzleName, comment, onClose, playerUrl }: GifViewerProps) {
   const hasSolution = !!(solutionKey || solutionUrl)
+  const [commentOpen, setCommentOpen] = useState(false)
+  // A different record's comment starts collapsed again.
+  useEffect(() => { setCommentOpen(false) }, [comment])
   const filename = fileName ?? solutionFilename(puzzleName, title)
   const backdropRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -72,7 +75,6 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
   const [downloadPending, setDownloadPending] = useState(false)
   const [previewPending, setPreviewPending] = useState(false)
   const [actionError, setActionError] = useState('')
-  const [author, setAuthor] = useState<RecordAuthor | null>(null)
   const stateRef = useRef<PlayerState | null>(null)
   const loadAbort = useRef<AbortController | null>(null)
   const loadedSource = useRef<string | null>(null)
@@ -80,13 +82,12 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
   const playerLoadedRef = useRef(false)
   const filenameRef = useRef(filename)
   const puzzleNameRef = useRef(puzzleName)
-  const authorCache = useRef(new Map<string, RecordAuthor | null>())
   const bytesCache = useRef(new Map<string, ArrayBuffer>())
   const bytesCacheSize = useRef(0)
   filenameRef.current = filename
   puzzleNameRef.current = puzzleName
   useEscapeKey(backdropRef, onClose, open)
-  usePlayerLayout(backdropRef, panelRef, open)
+  usePlayerLayout(backdropRef, panelRef, open, `${commentOpen}|${comment ?? ''}|${title}|${state?.playing}|${state?.victoryCycle}|${state?.analysisStatus}|${reason}|${actionError}|${fallback}|${recording}`)
 
   const rememberBytes = useCallback((key: string, bytes: ArrayBuffer) => {
     if (bytes.byteLength > 8 * 1024 * 1024) return
@@ -138,25 +139,6 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
     clientRef.current = null
     client?.dispose()
   }, [])
-
-  useEffect(() => {
-    const solution = solutionKey ? null : solutionUrl
-    if (!open || !solution) { setAuthor(null); return }
-    const cached = authorCache.current
-    if (cached.has(solution)) { setAuthor(cached.get(solution) ?? null); return }
-    setAuthor(null)
-    const controller = new AbortController()
-    fetchRecordAuthor(solution, controller.signal).then((value) => {
-      if (controller.signal.aborted) return
-      if (cached.size >= 256 && !cached.has(solution)) {
-        const oldest = cached.keys().next().value
-        if (oldest !== undefined) cached.delete(oldest)
-      }
-      cached.set(solution, value)
-      setAuthor(value)
-    }).catch(() => { /* Optional attribution must never interrupt playback. */ })
-    return () => { controller.abort() }
-  }, [open, solutionUrl, solutionKey])
 
   useEffect(() => {
     // The iframe stays alive, but speed is never remembered across openings
@@ -405,26 +387,31 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
     </span>
   )
 
-  const commitTime = formatCommitTime(author?.committedAt)
-  const commentText = comment?.trim() ? comment : null
-
   return (
     <div ref={backdropRef} className="gif-viewer-backdrop solution-player-backdrop" hidden={!open} onClick={onClose}>
       <div ref={panelRef} className="gif-viewer-panel solution-player-panel" role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
         <div className="gif-viewer-header">
           <div className="gif-viewer-heading">
             <div className="gif-viewer-title">{title}</div>
-            {author && (
-              <div className="gif-viewer-author" title={`by ${author.name}${commitTime ? ` at ${commitTime}` : ''}`}>
-                by <a href={author.url} target="_blank" rel="noopener noreferrer">{author.name}</a>
-                {commitTime && (
-                  <span className="gif-viewer-author-time"> at <time dateTime={author.committedAt ?? undefined}>{commitTime}</time></span>
-                )}
-              </div>
-            )}
+            {comment?.trim() ? (
+              <button
+                type="button"
+                className="solution-player-comment"
+                aria-expanded={commentOpen}
+                onClick={() => setCommentOpen(v => !v)}
+              >
+                <ChevronRight size={14} aria-hidden="true" />
+                <Text
+                  type="supporting"
+                  maxLines={commentOpen ? undefined : 1}
+                  className={commentOpen ? 'solution-player-comment-full' : 'solution-player-comment-preview'}
+                >{comment}</Text>
+              </button>
+            ) : null}
           </div>
-          <button type="button" className="gif-viewer-close" onClick={onClose} aria-label="Close">{'\u00D7'}</button>
-          {commentText && <RecordComment key={commentText} text={commentText} />}
+          <button type="button" className="gif-viewer-close" onClick={onClose} aria-label="Close">
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
         <div className="solution-player-body">
           <iframe ref={iframeRef} title={`${title} — real-time solution`} className="solution-player-iframe" hidden={showRecording} sandbox="allow-scripts allow-same-origin" />
@@ -488,36 +475,6 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
           {footerStatus}
         </div>
       </div>
-    </div>
-  )
-}
-
-function RecordComment({ text }: { text: string }) {
-  const textRef = useRef<HTMLDivElement>(null)
-  const [expanded, setExpanded] = useState(false)
-  const [multiline, setMultiline] = useState(false)
-  useLayoutEffect(() => {
-    const node = textRef.current
-    if (!node || expanded) return
-    const measure = () => setMultiline(node.scrollHeight > node.clientHeight + 1)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [expanded])
-  const toggle = () => setExpanded((value) => !value)
-  return (
-    <div className={`gif-viewer-comment${multiline ? ' gif-viewer-comment--expandable' : ''}`}>
-      <div
-        ref={textRef}
-        className={`gif-viewer-comment-text${expanded ? '' : ' gif-viewer-comment-text--clamped'}`}
-        onClick={multiline ? toggle : undefined}
-      >{text}</div>
-      {multiline && (
-        <button type="button" className="gif-viewer-comment-toggle" aria-expanded={expanded} onClick={toggle}>
-          {expanded ? 'Collapse' : 'Expand'}
-        </button>
-      )}
     </div>
   )
 }

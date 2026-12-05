@@ -1,27 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { OmRecordDTO, OmScoreDTO } from '../types'
 import { getPuzzleMap } from '../api/om'
 import { parseSolutionMeta, formatFullScore, verifyBatch } from '../lib/verify'
 import type { BatchInput, SolutionMeta } from '../lib/verify'
-import { canReuseUserScore, normalizeScore, USER_SCORE_VERSION } from '../lib/scores'
+import { canReuseUserScore, USER_SCORE_VERSION } from '../lib/scores'
 import { genId } from '../lib/genId'
-import { clearUserSolutionFiles, deleteUserSolutionFile, saveUserSolutionFile } from '../lib/userSolutionFiles'
-import { summarizeUserFrontierPuzzles, computeFrontierDetailsForPuzzle, mergeFrontierForPuzzle } from '../lib/userFrontier'
-import type { UserFrontierSummary, FrontierProgressInfo } from '../lib/userFrontier'
+import { clearUserSolutionFiles, loadRecords, readUserSolutions, saveUserSolution } from '../lib/userSolutionFiles'
+import type { UserSolutionRecord } from '../lib/userSolutionFiles'
+import { summarizeUserFrontierPuzzles, mergeFrontierForPuzzle } from '../lib/userFrontier'
+import type { UserFrontierSummary, FrontierProgressInfo, FrontierRecordDetail } from '../lib/userFrontier'
 
-export interface UserSolutionRecord {
-  id: string
-  puzzleId: string
-  puzzleType: string
-  solutionName: string | null
-  fileName?: string
-  solutionKey?: string
-  hash?: string
-  scoreVersion?: number
-  score: OmScoreDTO
-  fullScore: string
-}
+export type { UserSolutionRecord } from '../lib/userSolutionFiles'
 
 interface UploadProgress {
   done: number
@@ -30,6 +19,7 @@ interface UploadProgress {
 
 interface UserSolutionsContextValue {
   records: UserSolutionRecord[]
+  recordsLoaded: boolean
   uploading: boolean
   progress: UploadProgress | null
   skipped: number
@@ -44,11 +34,12 @@ interface UserSolutionsContextValue {
   // Recompute the frontier for a single puzzle using leaderboard records
   // fetched by the chart view (bypass / fresh), and merge the result into
   // the existing summary so the sidebar list reflects the latest data.
-  refreshFrontierForPuzzle: (puzzleId: string, leaderboard: OmRecordDTO[]) => void
+  refreshFrontierForPuzzle: (puzzleId: string, details: FrontierRecordDetail[]) => void
 }
 
-const STORAGE_KEY = 'om-user-solutions'
 const FRONTIER_STORAGE_KEY = 'om-user-solutions-frontier:v2'
+const FRONTIER_PUZZLE_PREFIX = 'om-user-solutions-frontier:puzzle:'
+const SAVE_WARNING = 'Some solutions could not be saved in this browser. Keep this tab open to use them, or re-upload them after reloading.'
 
 const UserSolutionsContext = createContext<UserSolutionsContextValue | null>(null)
 
@@ -71,7 +62,7 @@ interface ParsedSolutionFile {
 }
 
 interface PendingSolution {
-  index: number | null
+  id: string
   meta: SolutionMeta
   file: File
   hash: string | null
@@ -99,50 +90,51 @@ export function findRecordMatch(records: UserSolutionRecord[], parsed: ParsedSol
   return null
 }
 
-export function loadRecords(): UserSolutionRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return []
-    return (parsed as UserSolutionRecord[]).flatMap((record) => {
-      try {
-        const score = normalizeScore(record.score)
-        return [{ ...record, score, fullScore: formatFullScore(score, record.puzzleType) }]
-      } catch { return [] } // one corrupt entry must not wipe the rest
-    })
-  } catch {
-    return []
-  }
-}
-
-function saveRecords(records: UserSolutionRecord[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records))
-  } catch { /* storage full or unavailable, ignore */ }
-}
-
 function loadFrontierSummary(): UserFrontierSummary | null {
   try {
     const raw = localStorage.getItem(FRONTIER_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as UserFrontierSummary
-    if (typeof parsed.greenCount !== 'number' || !Array.isArray(parsed.records)) return null
-    return parsed
+    let legacy: UserFrontierSummary | null = null
+    try { if (raw) legacy = JSON.parse(raw) } catch { /* use the per-puzzle cache */ }
+    let summary = legacy && typeof legacy.greenCount === 'number' && Array.isArray(legacy.records) ? legacy : null
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (!key?.startsWith(FRONTIER_PUZZLE_PREFIX)) continue
+      try {
+        const details: FrontierRecordDetail[] | null = JSON.parse(localStorage.getItem(key) ?? 'null')
+        if (Array.isArray(details)) {
+          summary = mergeFrontierForPuzzle(summary ?? { greenCount: 0, records: [] }, key.slice(FRONTIER_PUZZLE_PREFIX.length), details)
+        }
+      } catch { /* keep other puzzles when a cache entry is corrupt */ }
+    }
+    return summary
   } catch {
     return null
   }
 }
 
-function saveFrontierSummary(summary: UserFrontierSummary | null): void {
+function saveFrontierSlice(puzzleId: string, details: FrontierRecordDetail[]): void {
   try {
-    if (summary) localStorage.setItem(FRONTIER_STORAGE_KEY, JSON.stringify(summary))
-    else localStorage.removeItem(FRONTIER_STORAGE_KEY)
-  } catch { /* ignore */ }
+    const key = FRONTIER_PUZZLE_PREFIX + puzzleId
+    const previous = localStorage.getItem(key)
+    if (!previous && details.length === 0 && !localStorage.getItem(FRONTIER_STORAGE_KEY)) return
+    const next = JSON.stringify(details)
+    if (next !== previous) localStorage.setItem(key, next)
+  } catch { /* frontier cache unavailable */ }
+}
+
+function clearFrontierCache(): void {
+  try {
+    localStorage.removeItem(FRONTIER_STORAGE_KEY)
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i)
+      if (key?.startsWith(FRONTIER_PUZZLE_PREFIX)) localStorage.removeItem(key)
+    }
+  } catch { /* frontier cache unavailable */ }
 }
 
 export function UserSolutionsProvider({ children }: { children: ReactNode }) {
   const [records, setRecords] = useState<UserSolutionRecord[]>(() => loadRecords())
+  const [recordsLoaded, setRecordsLoaded] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [progress, setProgress] = useState<UploadProgress | null>(null)
   const [skipped, setSkipped] = useState(0)
@@ -153,17 +145,66 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
   const [frontierLoading, setFrontierLoading] = useState(false)
   const [frontierProgress, setFrontierProgress] = useState<FrontierProgressInfo | null>(null)
   const runningRef = useRef(false)
-  const frontierGenRef = useRef(0)
+  const revision = useRef(0)
+  const sessionRecords = useRef(new Map<string, UserSolutionRecord>())
   const frontierSummaryRef = useRef<UserFrontierSummary | null>(null)
   frontierSummaryRef.current = frontierSummary
 
-  useEffect(() => {
-    saveRecords(records)
-  }, [records])
+  const readRecords = useCallback(async () => {
+    const stored = await readUserSolutions()
+    const merged = new Map(stored.map((record) => [record.id, record]))
+    for (const record of sessionRecords.current.values()) merged.set(record.id, record)
+    return [...merged.values()]
+  }, [])
 
   useEffect(() => {
-    saveFrontierSummary(frontierSummary)
-  }, [frontierSummary])
+    let active = true
+    const refresh = async () => {
+      if (runningRef.current) return
+      const current = revision.current
+      try {
+        const stored = await readRecords()
+        if (active && revision.current === current) {
+          setRecords(stored)
+          const cached = loadFrontierSummary()
+          if (cached && sessionRecords.current.size === 0) setFrontierSummary(cached)
+        }
+      } catch {
+        if (active && revision.current === current) setStorageWarning('Saved solutions could not be read from this browser.')
+      } finally {
+        if (active) setRecordsLoaded(true)
+      }
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      window.removeEventListener('focus', refresh)
+    }
+  }, [readRecords])
+
+  const refreshFrontierForPuzzle = useCallback((puzzleId: string, details: FrontierRecordDetail[]) => {
+    saveFrontierSlice(puzzleId, details)
+    setFrontierSummary((prev) => {
+      if (!prev) {
+        if (details.length === 0) return null
+        return mergeFrontierForPuzzle({ greenCount: 0, records: [] }, puzzleId, details)
+      }
+      // Skip the state update if this puzzle's slice is unchanged (same ids
+      // with the same manifold sets) — avoids spurious re-renders and
+      // localStorage writes when the chart re-fetches identical data.
+      const prevSlice = prev.records.filter((r) => r.puzzleId === puzzleId)
+      const sameSlice =
+        prevSlice.length === details.length &&
+        prevSlice.every((p) => {
+          const d = details.find((x) => x.id === p.id)
+          return d !== undefined && d.solutionName === p.solutionName && d.manifoldIds.length === p.manifoldIds.length &&
+            d.manifoldIds.every((m) => p.manifoldIds.includes(m))
+        })
+      if (sameSlice) return prev
+      return mergeFrontierForPuzzle(prev, puzzleId, details)
+    })
+  }, [])
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
     if (runningRef.current) return
@@ -172,6 +213,7 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
     all.sort((a, b) => a.name.localeCompare(b.name))
 
     runningRef.current = true
+    revision.current++
     setUploading(true)
     setSkipped(0)
     setDuplicated(0)
@@ -180,16 +222,16 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
 
     let skippedCount = 0
     let duplicatedCount = 0
-    // Mirror of the records state, extended as each verification lands so
-    // finished solutions become visible immediately instead of only after
-    // the whole batch. Null until the first verified record arrives.
-    let merged: UserSolutionRecord[] | null = null
     const writes: Promise<void>[] = []
-    const keepFile = (file: File, key: string) => {
-      writes.push(saveUserSolutionFile(key, file).then((persisted) => {
-        if (!persisted) setStorageWarning('Some solution files could not be saved in this browser. Keep this tab open, or re-upload them after reloading to play.')
+    const baseRecords = await readRecords().catch(() => records)
+    const merged = new Map(baseRecords.map((record) => [record.id, record]))
+    const keepSolution = (file: File, record: UserSolutionRecord & { solutionKey: string }) => {
+      merged.set(record.id, record)
+      setRecords([...merged.values()])
+      writes.push(saveUserSolution(record, file).then((persisted) => {
+        if (persisted) sessionRecords.current.delete(record.id)
+        else sessionRecords.current.set(record.id, record)
       }))
-      return key
     }
 
     try {
@@ -204,20 +246,20 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
       const pendingInputs: BatchInput[] = []
       const pendingPlans: PendingSolution[] = []
       for (const p of parsed) {
-        const match = findRecordMatch(records, p)
-        if (canReuseUserScore(match !== null ? records[match] : undefined, p.hash)) {
-          // Even an unchanged upload must restore bytes for legacy scores or
-          // browser storage that was cleared independently of the score list.
-          const existing = records[match!]
-          const solutionKey = keepFile(p.file, existing.solutionKey ?? `sha256:${p.hash}`)
-          const next: UserSolutionRecord[] = (merged ?? records).slice()
-          next[match!] = { ...existing, solutionKey }
-          merged = next
-          setRecords(next)
+        const match = findRecordMatch(baseRecords, p)
+        const existing = match === null ? undefined : baseRecords[match]
+        const expectedType = (p.meta.puzzleId ? puzzleMap?.get(p.meta.puzzleId)?.type : undefined)
+          ?? (existing?.hash === p.hash ? existing?.puzzleType : undefined)
+        if (existing && expectedType && existing.puzzleType === expectedType && canReuseUserScore(existing, p.hash)) {
+          keepSolution(p.file, { ...existing, solutionKey: existing.solutionKey ?? `sha256:${p.hash}` })
           duplicatedCount++
           continue
         }
-        pendingPlans.push({ index: match, meta: p.meta, file: p.file, hash: p.hash })
+        // Identical concurrent uploads get the same row without exposing the filename in its link.
+        const identity = !existing && p.hash
+          ? await sha256(new TextEncoder().encode(JSON.stringify([p.meta.puzzleId, p.file.name.toLowerCase(), p.hash])))
+          : null
+        pendingPlans.push({ id: existing?.id ?? identity ?? genId(), meta: p.meta, file: p.file, hash: p.hash })
         pendingInputs.push({ bytes: p.bytes, puzzleId: p.meta.puzzleId })
       }
 
@@ -228,7 +270,6 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
         // solution uploaded for it has finished simulating, so one slow
         // simulation only delays its own puzzle, never the others. Judged
         // slices are merged into the summary as each batch completes.
-        const gen = ++frontierGenRef.current
         const hadSummary = frontierSummaryRef.current !== null
         const pendingByPuzzle = new Map<string, number>()
         const successByPuzzle = new Map<string, number>()
@@ -239,52 +280,23 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
         }
         const judgedPuzzles = new Set<string>()
         const readyPuzzles = new Set<string>()
-        let judging = false
-        let uploadDone = false
+        let judging: Promise<void> | undefined
 
-        const finishCheck = () => {
-          if (judging) return
-          if (frontierGenRef.current !== gen) return
-          if (readyPuzzles.size > 0) {
-            void drainJudging()
-            return
-          }
-          if (!uploadDone) return
-          setFrontierLoading(false)
-          setFrontierProgress(null)
-        }
-
-        async function drainJudging(): Promise<void> {
-          if (judging) return
-          if (readyPuzzles.size === 0) {
-            finishCheck()
-            return
-          }
-          judging = true
+        function drainJudging() {
+          if (judging || readyPuzzles.size === 0) return
           setFrontierLoading(true)
-          try {
-            while (readyPuzzles.size > 0 && frontierGenRef.current === gen) {
-              const batch = [...readyPuzzles]
+          judging = (async () => {
+            while (readyPuzzles.size > 0) {
+              const batch = new Set(readyPuzzles)
               readyPuzzles.clear()
               for (const pid of batch) judgedPuzzles.add(pid)
-              const items = (merged ?? records).map((r) => ({ id: r.id, puzzleId: r.puzzleId, score: r.score, solutionName: r.solutionName }))
-              setFrontierProgress({ done: 0, total: batch.length, cacheHits: 0 })
-              const byPuzzle = await summarizeUserFrontierPuzzles(items, new Set(batch), (info) => {
-                if (frontierGenRef.current === gen) setFrontierProgress(info)
-              })
-              if (frontierGenRef.current !== gen) break
-              setFrontierSummary((prev) => {
-                let next = prev ?? { greenCount: 0, records: [] }
-                for (const [pid, details] of byPuzzle) next = mergeFrontierForPuzzle(next, pid, details)
-                return next
-              })
+              setFrontierProgress({ done: 0, total: batch.size, cacheHits: 0 })
+              await Promise.all(writes)
+              const candidates = await readRecords().catch(() => [...merged.values()])
+              const byPuzzle = await summarizeUserFrontierPuzzles(candidates, batch, setFrontierProgress)
+              for (const [pid, details] of byPuzzle) refreshFrontierForPuzzle(pid, details)
             }
-          } catch {
-            /* keep whatever has merged so far */
-          } finally {
-            judging = false
-          }
-          finishCheck()
+          })().finally(() => { judging = undefined })
         }
 
         try {
@@ -301,112 +313,98 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
               if (!result || !result.passed || !result.score || !result.puzzleId) {
                 skippedCount++
               } else {
-                const previousKey = plan.index !== null ? records[plan.index].solutionKey : undefined
-                const solutionKey = keepFile(plan.file, plan.hash ? `sha256:${plan.hash}` : genId())
-                // A re-verified replacement must not orphan the old file bytes.
-                if (previousKey && previousKey !== solutionKey) writes.push(deleteUserSolutionFile(previousKey))
-                const record: UserSolutionRecord = {
-                  id: plan.index !== null ? records[plan.index].id : genId(),
+                keepSolution(plan.file, {
+                  id: plan.id,
+                  solutionKey: plan.hash ? `sha256:${plan.hash}` : genId(),
                   puzzleId: result.puzzleId,
                   puzzleType: result.puzzleType ?? '',
                   solutionName: plan.meta.solutionName,
                   fileName: plan.file.name,
-                  solutionKey,
                   hash: plan.hash ?? undefined,
                   scoreVersion: USER_SCORE_VERSION,
                   score: { ...result.score },
                   fullScore: formatFullScore(result.score, result.puzzleType ?? undefined),
-                }
-                const next = (merged ?? records).slice()
-                if (plan.index !== null) next[plan.index] = record
-                else next.push(record)
-                merged = next
-                setRecords(next)
+                })
                 successByPuzzle.set(result.puzzleId, (successByPuzzle.get(result.puzzleId) ?? 0) + 1)
               }
               // All solutions uploaded for this puzzle finished and at
               // least one landed: judge it now instead of at batch end.
               if (pid && !pendingByPuzzle.has(pid) && (successByPuzzle.get(pid) ?? 0) > 0) {
                 readyPuzzles.add(pid)
-                void drainJudging()
+                drainJudging()
               }
             },
             (done, total) => setProgress({ done, total }),
           )
         } finally {
-          uploadDone = true
           // Without a summary to build on (first upload / cleared storage),
           // puzzles this upload did not judge still need a pass so the
           // summary ends up covering every puzzle.
           if (!hadSummary) {
-            for (const r of merged ?? records) {
+            for (const r of merged.values()) {
               if (!judgedPuzzles.has(r.puzzleId) && !readyPuzzles.has(r.puzzleId)) readyPuzzles.add(r.puzzleId)
             }
           }
-          void drainJudging()
+          while (judging || readyPuzzles.size > 0) {
+            drainJudging()
+            await judging
+          }
         }
       }
     } catch {
-      if (merged === null) skippedCount = all.length
+      if (writes.length === 0) skippedCount = all.length
     }
 
-    // Clear cannot race an outstanding write, and upload completion means the
-    // files have either been persisted or retained with a visible warning.
     await Promise.all(writes)
+    setRecords(await readRecords().catch(() => [...merged.values()]))
+    const cached = loadFrontierSummary()
+    if (sessionRecords.current.size > 0) setStorageWarning(SAVE_WARNING)
+    else if (cached) setFrontierSummary(cached)
+    setFrontierLoading(false)
+    setFrontierProgress(null)
+    setRecordsLoaded(true)
     setSkipped(skippedCount)
     setDuplicated(duplicatedCount)
     setUploading(false)
     setProgress(null)
     runningRef.current = false
-  }, [records])
+  }, [records, readRecords, refreshFrontierForPuzzle])
 
-  const clear = useCallback(() => {
+  const clear = useCallback(async () => {
     if (runningRef.current) return
-    frontierGenRef.current++
+    runningRef.current = true
+    revision.current++
+    const cleared = await clearUserSolutionFiles()
+    const sessionIds = new Set(sessionRecords.current.keys())
+    sessionRecords.current.clear()
+    if (!cleared) {
+      if (sessionIds.size > 0) {
+        setRecords(await readUserSolutions().catch(() => records.filter((record) => !sessionIds.has(record.id))))
+      }
+      setStorageWarning('The browser could not clear saved solutions. Try again when storage is available.')
+      runningRef.current = false
+      return
+    }
     setRecords([])
-    void clearUserSolutionFiles()
     setStorageWarning(null)
     setSkipped(0)
     setDuplicated(0)
     setLastUploadTotal(0)
-    setProgress(null)
     setFrontierSummary(null)
-    setFrontierLoading(false)
-    setFrontierProgress(null)
-  }, [])
-
-  const refreshFrontierForPuzzle = useCallback((puzzleId: string, leaderboard: OmRecordDTO[]) => {
-    // Only user solutions belonging to THIS puzzle are scored against this
-    // puzzle's leaderboard. Filtering by puzzleId (not puzzleType) keeps
-    // cross-puzzle solutions out of this slice.
-    const items = records
-      .filter((r) => r.puzzleId === puzzleId)
-      .map((r) => ({ id: r.id, puzzleId: r.puzzleId, score: r.score, solutionName: r.solutionName }))
-    const details = computeFrontierDetailsForPuzzle(puzzleId, leaderboard, items)
-    setFrontierSummary((prev) => {
-      if (!prev) {
-        if (details.length === 0) return null
-        return mergeFrontierForPuzzle({ greenCount: 0, records: [] }, puzzleId, details)
-      }
-      // Skip the state update if this puzzle's slice is unchanged (same ids
-      // with the same manifold sets) — avoids spurious re-renders and
-      // localStorage writes when the chart re-fetches identical data.
-      const prevSlice = prev.records.filter((r) => r.puzzleId === puzzleId)
-      const sameSlice =
-        prevSlice.length === details.length &&
-        prevSlice.every((p) => {
-          const d = details.find((x) => x.id === p.id)
-          return d !== undefined && d.manifoldIds.length === p.manifoldIds.length &&
-            d.manifoldIds.every((m) => p.manifoldIds.includes(m))
-        })
-      if (sameSlice) return prev
-      return mergeFrontierForPuzzle(prev, puzzleId, details)
-    })
+    clearFrontierCache()
+    runningRef.current = false
   }, [records])
 
+  const visibleFrontier = useMemo(() => {
+    if (!frontierSummary) return null
+    const ids = new Set(records.map((record) => record.id))
+    const visible = frontierSummary.records.filter((record) => ids.has(record.id))
+    return { greenCount: visible.length, records: visible }
+  }, [frontierSummary, records])
+
   const value = useMemo<UserSolutionsContextValue>(
-    () => ({ records, uploading, progress, skipped, duplicated, lastUploadTotal, storageWarning, frontierSummary, frontierLoading, frontierProgress, addFiles, clear, refreshFrontierForPuzzle }),
-    [records, uploading, progress, skipped, duplicated, lastUploadTotal, storageWarning, frontierSummary, frontierLoading, frontierProgress, addFiles, clear, refreshFrontierForPuzzle],
+    () => ({ records, recordsLoaded, uploading, progress, skipped, duplicated, lastUploadTotal, storageWarning, frontierSummary: visibleFrontier, frontierLoading, frontierProgress, addFiles, clear, refreshFrontierForPuzzle }),
+    [records, recordsLoaded, uploading, progress, skipped, duplicated, lastUploadTotal, storageWarning, visibleFrontier, frontierLoading, frontierProgress, addFiles, clear, refreshFrontierForPuzzle],
   )
 
   return <UserSolutionsContext.Provider value={value}>{children}</UserSolutionsContext.Provider>

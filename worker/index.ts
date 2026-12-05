@@ -1,7 +1,4 @@
-import { createAuthorHandler, type AuthorBindings } from './recordAuthor.ts'
-
-const recordAuthor = createAuthorHandler()
-const CACHE_NAME = 'om-api-v1'
+const CACHE_NAME = 'om-api-v2'
 const RECORDS_TTL_MS = 30 * 60 * 1000 // 30 min for puzzle records
 const STATIC_TTL_MS = 24 * 60 * 60 * 1000 // 1 day for metrics / puzzle list
 
@@ -22,9 +19,7 @@ function ttlForPath(pathname: string): number {
   return STATIC_TTL_MS
 }
 
-function isCacheable(method: string, pathname: string): boolean {
-  return method === 'GET' && pathname.startsWith('/api/om/')
-}
+const LEADERBOARD_PATH = /^\/api\/om\/(?:metrics|puzzles|puzzle\/[^/]+\/records)$/
 
 // Headers for the response we hand back to the browser. Forces
 // `Cache-Control: no-store` so the browser HTTP cache never short-circuits
@@ -34,6 +29,8 @@ function isCacheable(method: string, pathname: string): boolean {
 function clientHeaders(src: Headers, status: 'hit' | 'miss' | 'bypass'): Headers {
   const h = new Headers(src)
   h.delete('x-om-cached-at')
+  h.delete('set-cookie')
+  h.set('x-content-type-options', 'nosniff')
   h.set('x-om-cache', status)
   h.set('cache-control', 'no-store')
   return h
@@ -101,24 +98,26 @@ export default {
       }, { headers: { 'Cache-Control': 'no-store' } })
     }
 
-    if (url.pathname === '/api/record-author') return recordAuthor(request, env)
-
-    if (!url.pathname.startsWith('/api/om/')) {
+    if (!LEADERBOARD_PATH.test(url.pathname)) {
       return new Response(null, { status: 404 })
+    }
+    if (request.method !== 'GET') {
+      return new Response(null, { status: 405, headers: { Allow: 'GET', 'Cache-Control': 'no-store' } })
     }
 
     const apiUrl = new URL(url.pathname.slice(4) + url.search, env.LEADERBOARD_API)
-    const cacheable = isCacheable(request.method, url.pathname)
     // Bypass signal is a custom header set only by the chart view
     // (`useCache: false`). We intentionally do NOT key off
     // `Cache-Control: no-cache` because the browser (DevTools' "Disable
     // cache" or a hard refresh) injects that header into every request,
     // which would incorrectly bypass the batch-upload path too.
     const bypass = request.headers.get('x-om-bypass-cache') === '1'
-    const key = url.toString()
+    const cacheUrl = new URL(url)
+    cacheUrl.search = new URLSearchParams({ upstream: apiUrl.href }).toString()
+    const key = cacheUrl.toString()
     const ttl = ttlForPath(url.pathname)
 
-    if (cacheable && !bypass) {
+    if (!bypass) {
       // 1. In-memory: instant, dev-reliable.
       const mem = memGet(key, ttl)
       if (mem) {
@@ -148,19 +147,23 @@ export default {
       }
     }
 
-    // Forward to upstream, dropping cache-directives meant for us plus the
-    // custom bypass signal so they never reach the leaderboard API.
-    const upstreamHeaders = new Headers(request.headers)
-    upstreamHeaders.delete('cache-control')
-    upstreamHeaders.delete('pragma')
-    upstreamHeaders.delete('x-om-bypass-cache')
     const upstreamRes = await fetch(apiUrl, {
-      method: request.method,
-      headers: upstreamHeaders,
-      body: request.body,
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
     })
 
-    if (!cacheable || !upstreamRes.ok) {
+    const isJson = /^application\/json(?:\s*;|\s*$)/i.test(upstreamRes.headers.get('content-type') ?? '')
+    if ((upstreamRes.status >= 300 && upstreamRes.status < 400) ||
+        (upstreamRes.ok && (upstreamRes.status !== 200 || !isJson))) {
+      return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store' } })
+    }
+    if (!isJson) {
+      return new Response(null, { status: upstreamRes.status, headers: { 'Cache-Control': 'no-store' } })
+    }
+
+    const cacheControl = upstreamRes.headers.get('cache-control') ?? ''
+    if (!upstreamRes.ok || upstreamRes.headers.has('set-cookie') ||
+        /\b(?:private|no-store|no-cache)\b/i.test(cacheControl) || upstreamRes.headers.get('vary') === '*') {
       return new Response(upstreamRes.body, {
         status: upstreamRes.status,
         headers: clientHeaders(upstreamRes.headers, bypass ? 'bypass' : 'miss'),
@@ -195,4 +198,4 @@ export default {
       headers: clientHeaders(upstreamRes.headers, bypass ? 'bypass' : 'miss'),
     })
   },
-} satisfies ExportedHandler<Env & AuthorBindings>
+} satisfies ExportedHandler<Env>

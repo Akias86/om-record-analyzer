@@ -9,6 +9,8 @@ export function useRecordsNameWidth(names: readonly string[], tableVisible: bool
     if (!tableVisible || !table) return
 
     const measure = () => {
+      // Hidden pane (display:none): keep the last width until visible again.
+      if (table.checkVisibility && !table.checkVisibility()) return
       let width = 0
       for (const name of table.querySelectorAll<HTMLElement>('.records-table-user-name')) {
         // scrollWidth includes the text hidden by ellipsis. An extra pixel

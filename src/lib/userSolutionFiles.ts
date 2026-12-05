@@ -1,5 +1,40 @@
+import type { OmScoreDTO } from '../types'
+import { normalizeScore } from './scores'
+import { formatFullScore } from './verify/format'
+
 const DATABASE = 'om-user-solution-files'
-const STORE = 'solutions'
+const FILES = 'solutions'
+const RECORDS = 'records'
+const LEGACY_KEY = 'om-user-solutions'
+
+export interface UserSolutionRecord {
+  id: string
+  puzzleId: string
+  puzzleType: string
+  solutionName: string | null
+  fileName?: string
+  solutionKey?: string
+  hash?: string
+  scoreVersion?: number
+  score: OmScoreDTO
+  fullScore: string
+}
+
+export function loadRecords(): UserSolutionRecord[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? '[]')
+    if (!Array.isArray(parsed)) return []
+    return (parsed as UserSolutionRecord[]).flatMap((record) => {
+      try {
+        if (typeof record.id !== 'string' || typeof record.puzzleId !== 'string') return []
+        const score = normalizeScore(record.score)
+        return [{ ...record, score, fullScore: formatFullScore(score, record.puzzleType) }]
+      } catch { return [] }
+    })
+  } catch {
+    return []
+  }
+}
 
 let database: Promise<IDBDatabase> | null = null
 // Retain files during a write, or for this session if persistence is unavailable.
@@ -8,9 +43,14 @@ const sessionFiles = new Map<string, Blob>()
 function openDatabase(): Promise<IDBDatabase> {
   if (!database) {
     database = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, 1)
+      const request = indexedDB.open(DATABASE, 2)
       let blocked = false
-      request.onupgradeneeded = () => { request.result.createObjectStore(STORE) }
+      request.onupgradeneeded = (event) => {
+        if (event.oldVersion === 0) request.result.createObjectStore(FILES)
+        const records = request.result.createObjectStore(RECORDS)
+        records.createIndex('solutionKey', 'solutionKey')
+        for (const record of loadRecords()) records.put(record, record.id)
+      }
       request.onerror = () => reject(request.error)
       request.onblocked = () => { blocked = true; reject(new Error('Solution storage is blocked')) }
       request.onsuccess = () => {
@@ -23,21 +63,53 @@ function openDatabase(): Promise<IDBDatabase> {
   return database
 }
 
-async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function transaction<T>(stores: string[], mode: IDBTransactionMode, run: (tx: IDBTransaction) => T): Promise<T> {
   const db = await openDatabase()
   return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction(STORE, mode)
-    const request = run(tx.objectStore(STORE))
-    tx.oncomplete = () => resolve(request.result)
+    const tx = db.transaction(stores, mode)
+    tx.onerror = () => reject(tx.error ?? new Error('Solution storage request failed'))
     tx.onabort = () => reject(tx.error ?? new Error('Solution storage transaction aborted'))
-    tx.onerror = () => reject(tx.error ?? request.error)
+    try {
+      const result = run(tx)
+      tx.oncomplete = () => resolve(result)
+    } catch (error) {
+      tx.abort()
+      reject(error)
+    }
   })
 }
 
-export async function saveUserSolutionFile(key: string, file: Blob): Promise<boolean> {
+export async function readUserSolutions(): Promise<UserSolutionRecord[]> {
+  const request = await transaction([RECORDS], 'readonly', (tx) => tx.objectStore(RECORDS).getAll())
+  // The upgrade has committed by this point. Never retire the legacy data on a failed open.
+  try { localStorage.removeItem(LEGACY_KEY) } catch { /* legacy storage unavailable */ }
+  return request.result
+}
+
+export async function saveUserSolution(record: UserSolutionRecord & { solutionKey: string }, file: Blob): Promise<boolean> {
+  const key = record.solutionKey
   sessionFiles.set(key, file)
   try {
-    await transaction('readwrite', (store) => store.put(file, key))
+    await transaction([RECORDS, FILES], 'readwrite', (tx) => {
+      const records = tx.objectStore(RECORDS)
+      const files = tx.objectStore(FILES)
+      const previous = records.get(record.id)
+      previous.onsuccess = () => {
+        const older: UserSolutionRecord | undefined = previous.result
+        // A concurrent upload with missing metadata must not downgrade a known score.
+        const saved = !record.puzzleType && older?.puzzleType && older.hash === record.hash
+          ? { ...older, solutionKey: key }
+          : record
+        records.put(saved, saved.id)
+        files.put(file, key)
+        const oldKey = older?.solutionKey
+        if (!oldKey || oldKey === key) return
+        const references = records.index('solutionKey').count(oldKey)
+        references.onsuccess = () => {
+          if (references.result === 0) files.delete(oldKey)
+        }
+      }
+    })
     if (sessionFiles.get(key) === file) sessionFiles.delete(key)
     return true
   } catch {
@@ -48,7 +120,7 @@ export async function saveUserSolutionFile(key: string, file: Blob): Promise<boo
 export async function readUserSolutionFile(key: string): Promise<ArrayBuffer | null> {
   let file = sessionFiles.get(key)
   if (!file) {
-    try { file = await transaction('readonly', (store) => store.get(key)) }
+    try { file = (await transaction([FILES], 'readonly', (tx) => tx.objectStore(FILES).get(key))).result }
     catch { return null }
   }
   // Each call gets its own buffer: transferring it to a player must not detach
@@ -56,14 +128,15 @@ export async function readUserSolutionFile(key: string): Promise<ArrayBuffer | n
   return file instanceof Blob ? file.arrayBuffer() : null
 }
 
-export async function deleteUserSolutionFile(key: string): Promise<void> {
-  sessionFiles.delete(key)
-  try { await transaction('readwrite', (store) => store.delete(key)) }
-  catch { /* Storage may be disabled; nothing persisted to remove. */ }
-}
-
-export async function clearUserSolutionFiles(): Promise<void> {
+export async function clearUserSolutionFiles(): Promise<boolean> {
   sessionFiles.clear()
-  try { await transaction('readwrite', (store) => store.clear()) }
-  catch { /* Storage may be disabled; the session copy has still been cleared. */ }
+  try {
+    await transaction([FILES, RECORDS], 'readwrite', (tx) => {
+      tx.objectStore(FILES).clear()
+      tx.objectStore(RECORDS).clear()
+    })
+    return true
+  } catch {
+    return false
+  }
 }

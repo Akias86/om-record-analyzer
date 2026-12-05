@@ -20,8 +20,8 @@ import { getMetricValue, isInfinityScoreKey } from './metrics'
 // categories steady-state-only, not Looping-only) plus the admission boolean; the declared chain is
 // compared lexicographically, then the manifold fields not covered by the
 // declaration are appended in manifold declaration order, and a full tie
-// falls back to the bot's `dataOrder`. Only scores identical in every field
-// share a category.
+// falls back to the bot's `dataOrder`. On a tie between leaderboard and user
+// scores, the first tied leaderboard record holds the category.
 
 export interface CustomCategoryDef {
   id: string
@@ -299,16 +299,17 @@ function compareScores(parsed: ParsedCategory, a: OmScoreDTO, b: OmScoreDTO): nu
     r = compareMetric(id, a, b)
     if (r !== 0) return r
   }
-  // Everything identical (e.g. a user solution duplicating a leaderboard
-  // record): both rows share the hold.
   return 0
 }
 
-// Indices (into `scores`) of the category's holders. `scores` is the union of
-// leaderboard and user scores the table judges; ties share the hold.
-export function evaluateCategoryHolders(parsed: ParsedCategory, type: OmType, scores: OmScoreDTO[]): Set<number> {
-  const holders = new Set<number>()
-  if (!parsed.manifold.supportedTypes.includes(type) || (parsed.normalOnly && type !== 'NORMAL')) return holders
+// Indices of the category holders. `scores` starts with the leaderboard scores.
+export function evaluateCategoryHolders(
+  parsed: ParsedCategory,
+  type: OmType,
+  scores: OmScoreDTO[],
+  leaderboardScoreCount = 0,
+): Set<number> {
+  if (!parsed.manifold.supportedTypes.includes(type) || (parsed.normalOnly && type !== 'NORMAL')) return new Set()
   let best: number[] = []
   for (let i = 0; i < scores.length; i++) {
     const score = scores[i]
@@ -322,8 +323,10 @@ export function evaluateCategoryHolders(parsed: ParsedCategory, type: OmType, sc
     if (r < 0) best = [i]
     else if (r === 0) best.push(i)
   }
-  for (const i of best) holders.add(i)
-  return holders
+  const first = best[0]
+  const last = best[best.length - 1]
+  if (best.length > 1 && first < leaderboardScoreCount && last >= leaderboardScoreCount) return new Set([first])
+  return new Set(best)
 }
 
 // ---------------------------------------------------------------------------

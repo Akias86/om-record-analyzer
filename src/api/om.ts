@@ -98,7 +98,7 @@ async function get<T>(url: string, options?: RequestOptions): Promise<T> {
   return (await getWithStatus<T>(url, options)).data
 }
 
-const RECORDS_URL = (puzzleId: string) => `${BASE}/puzzle/${puzzleId}/records?includeFrontier=true`
+const RECORDS_URL = (puzzleId: string) => `${BASE}/puzzle/${encodeURIComponent(puzzleId)}/records?includeFrontier=true`
 
 // Records bypass the localStorage cache; the Worker edge cache (30 min TTL)
 // is the source of truth so the returned `x-om-cache` status is meaningful.

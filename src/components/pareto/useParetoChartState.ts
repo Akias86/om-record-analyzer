@@ -334,7 +334,8 @@ export function useParetoChartState({
     [availableMetrics, getLabel],
   )
 
-  return {
+  // Stable identity so memoized consumers skip unrelated re-renders.
+  return useMemo(() => ({
     loading,
     error,
     manifoldId,
@@ -372,5 +373,5 @@ export function useParetoChartState({
     handleZoom,
     resetZoom,
     getLabel,
-  }
+  }), [loading, error, manifoldId, setManifoldIdFromEvent, selectManifold, xMetric, setXMetricFromEvent, yMetric, setYMetricFromEvent, xScale, yScale, setXScalePersisted, setYScalePersisted, boolFilters, setBoolFilter, availableManifolds, metricOptions, manifold, puzzleUserRecords, userFrontierByManifold, allPoints, boundaryPoints, userPoints, userGreenPoints, userRedPoints, frontierByClass, nonFrontierByClass, pointMap, defaultDomain, xDomain, yDomain, xTicks, yTicks, isZoomed, handleZoom, resetZoom, getLabel])
 }

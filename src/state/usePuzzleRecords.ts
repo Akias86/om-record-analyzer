@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchRecords, fetchMetrics } from '../api/om'
-import type { OmRecordDTO, OmMetricDTO, OmScoreDTO } from '../types'
-import type { OmType } from '../lib/manifold'
-import { computeUserFrontierByManifold } from '../lib/userFrontier'
+import type { OmRecordDTO, OmMetricDTO } from '../types'
+import { asOmType, type OmType } from '../lib/manifold'
+import { computeUserFrontierByManifold, frontierDetailsForPuzzle } from '../lib/userFrontier'
 import { useUserSolutions } from './userSolutions'
 import type { UserSolutionRecord } from './userSolutions'
 
@@ -23,7 +23,7 @@ export interface PuzzleRecordsData {
   userFrontierByManifold: Map<string, Set<string>>
 }
 
-export function usePuzzleRecords(puzzleId: string | null): PuzzleRecordsData {
+export function usePuzzleRecords(puzzleId: string | null, detailType?: string): PuzzleRecordsData {
   const { records: userRecords, refreshFrontierForPuzzle } = useUserSolutions()
   const [records, setRecords] = useState<OmRecordDTO[]>([])
   // Which puzzle the `records` state belongs to. Stays `null` until the
@@ -66,50 +66,36 @@ export function usePuzzleRecords(puzzleId: string | null): PuzzleRecordsData {
     return () => { cancelled = true }
   }, [puzzleId])
 
-  // The records fetch bypasses caches (`useCache: false`), so it has the
-  // freshest data. Feed it back to the context so the sidebar frontier list
-  // reflects this puzzle's frontier computed against the latest leaderboard
-  // rather than the cached snapshot from upload time. The
-  // `recordsPuzzleId === puzzleId` guard is essential: without it,
-  // navigating from A to B recomputes B's slice against A's records (still
-  // in state until B's fetch resolves), corrupting the sidebar list.
-  useEffect(() => {
-    if (!puzzleId) return
-    if (records.length === 0) return
-    if (recordsPuzzleId !== puzzleId) return
-    refreshFrontierForPuzzle(puzzleId, records)
-  }, [puzzleId, records, recordsPuzzleId, refreshFrontierForPuzzle])
-
-  const puzzleType = useMemo<OmType | null>(() => {
-    const t = records[0]?.puzzle.type
-    return t === 'NORMAL' || t === 'POLYMER_HEIGHT' || t === 'POLYMER_WIDTH' || t === 'POLYMER_SKEW' || t === 'PRODUCTION' ? t : null
-  }, [records])
-
+  const recordsReady = recordsPuzzleId !== null && recordsPuzzleId === puzzleId
   const puzzleUserRecords = useMemo(
-    () => (puzzleType
-      ? userRecords.filter((r) => r.puzzleId === puzzleId && r.puzzleType === puzzleType)
-      : []),
-    [userRecords, puzzleId, puzzleType],
+    () => userRecords.filter((r) => r.puzzleId === puzzleId),
+    [userRecords, puzzleId],
   )
+  const puzzleType = asOmType(detailType)
+    ?? asOmType(recordsReady ? records[0]?.puzzle.type : undefined)
+    ?? asOmType(puzzleUserRecords.find((r) => asOmType(r.puzzleType))?.puzzleType)
 
   const userFrontierByManifold = useMemo<Map<string, Set<string>>>(() => {
-    if (!puzzleType || puzzleUserRecords.length === 0) return new Map()
-    const leaderboardScores: OmScoreDTO[] = []
-    for (const r of records) {
-      if (r.score !== null) leaderboardScores.push(r.score)
-    }
-    const userItems = puzzleUserRecords.map((r) => ({ id: r.id, puzzleId: r.puzzleId, score: r.score }))
-    return computeUserFrontierByManifold(puzzleType, leaderboardScores, userItems)
-  }, [puzzleType, puzzleUserRecords, records])
+    if (!recordsReady || !puzzleType || puzzleUserRecords.length === 0) return new Map()
+    return computeUserFrontierByManifold(puzzleType, records.flatMap((r) => r.score ? [r.score] : []), puzzleUserRecords)
+  }, [recordsReady, puzzleType, puzzleUserRecords, records])
 
-  return {
+  useEffect(() => {
+    if (puzzleId && recordsReady && puzzleType) {
+      refreshFrontierForPuzzle(puzzleId, frontierDetailsForPuzzle(puzzleId, puzzleUserRecords, userFrontierByManifold))
+    }
+  }, [puzzleId, recordsReady, puzzleType, puzzleUserRecords, userFrontierByManifold, refreshFrontierForPuzzle])
+
+  // Stable identity: consumers (RecordsTable, ParetoChart) are memoized and
+  // must not re-render on unrelated App state changes (e.g. player open).
+  return useMemo(() => ({
     records,
-    recordsReady: recordsPuzzleId !== null && recordsPuzzleId === puzzleId,
+    recordsReady,
     loading,
     error,
     puzzleType,
     metrics,
     puzzleUserRecords,
     userFrontierByManifold,
-  }
+  }), [records, recordsReady, loading, error, puzzleType, metrics, puzzleUserRecords, userFrontierByManifold])
 }

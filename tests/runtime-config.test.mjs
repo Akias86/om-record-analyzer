@@ -39,18 +39,63 @@ test('config rejects non-GET requests and does not shadow other routes', async (
 });
 
 test('the leaderboard proxy still uses LEADERBOARD_API independently', async () => {
-  let target;
-  const restore = mockFetch(async url => {
+  let target, outgoing;
+  const restore = mockFetch(async (url, options) => {
     target = String(url);
-    return new Response(null, {status: 503});
+    outgoing = new Headers(options.headers);
+    assert.equal(options.redirect, 'manual');
+    return new Response('upstream error', {status: 503, headers: {'Set-Cookie': 'upstream=example'}});
   });
   try {
     const response = await worker.fetch(new Request('https://analyzer.example/api/om/metrics?test=1', {
-      headers: {'x-om-bypass-cache': '1'},
+      headers: {'x-om-bypass-cache': '1', Cookie: 'test=test', Authorization: 'Bearer test'},
     }), {LEADERBOARD_API: 'https://upstream.example', PLAYER_ORIGIN: 'https://player.example'});
     assert.equal(response.status, 503);
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(await response.text(), '');
     assert.equal(target, 'https://upstream.example/om/metrics?test=1');
+    assert.deepEqual([...outgoing], [['accept', 'application/json']]);
   } finally { restore(); }
+});
+
+test('the proxy rejects routes and methods outside public leaderboard reads', async () => {
+  const restore = mockFetch(() => { assert.fail('request must not be forwarded'); });
+  try {
+    const origin = 'https://analyzer.example/api/om/';
+    assert.equal((await worker.fetch(new Request(origin + 'unrelated'), {})).status, 404);
+    const response = await worker.fetch(new Request(origin + 'puzzles', {method: 'POST'}), {});
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get('allow'), 'GET');
+  } finally { restore(); }
+});
+
+test('the proxy only caches complete public JSON responses', async () => {
+  const env = {LEADERBOARD_API: 'https://upstream.example'};
+  const req = new Request('https://analyzer.example/api/om/puzzles', {headers: {'x-om-bypass-cache': '1'}});
+  const previousCaches = globalThis.caches;
+  const cached = [];
+  globalThis.caches = {open: async () => ({put: async (_key, response) => { cached.push(await response.json()); }})};
+  const ctx = {waitUntil: async work => await work};
+  let upstream;
+  const restore = mockFetch(async () => upstream);
+  try {
+    upstream = Response.json([], {headers: {'Cache-Control': 'private'}});
+    assert.equal((await worker.fetch(req, env, ctx)).status, 200);
+    upstream = new Response('not json');
+    assert.equal((await worker.fetch(req, env, ctx)).status, 502);
+    upstream = Response.json([], {status: 206});
+    assert.equal((await worker.fetch(req, env, ctx)).status, 502);
+    assert.deepEqual(cached, []);
+    upstream = Response.json([]);
+    let write;
+    assert.equal((await worker.fetch(req, env, {waitUntil(work) { write = work; }})).status, 200);
+    await write;
+    assert.deepEqual(cached, [[]]);
+  } finally {
+    restore();
+    if (previousCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = previousCaches;
+  }
 });
 
 test('player connections read fresh runtime config at the site root and forward their AbortSignal', async () => {

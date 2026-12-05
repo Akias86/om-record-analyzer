@@ -1,7 +1,7 @@
 import { useLayoutEffect, type RefObject } from 'react'
 
 /** Fit both playback modes to the viewport using the same 826 × 647 reference frame. */
-export function usePlayerLayout(backdropRef: RefObject<HTMLDivElement | null>, panelRef: RefObject<HTMLDivElement | null>, active = true) {
+export function usePlayerLayout(backdropRef: RefObject<HTMLDivElement | null>, panelRef: RefObject<HTMLDivElement | null>, active = true, chromeKey: unknown = null) {
   useLayoutEffect(() => {
     if (!active) return
     const backdrop = backdropRef.current
@@ -23,17 +23,18 @@ export function usePlayerLayout(backdropRef: RefObject<HTMLDivElement | null>, p
       panel.style.width = `${Math.floor(width) + borderWidth}px`
     }
     let frame = 0
+    // Only the backdrop is observed: header/footer heights depend on the panel
+    // width fit() sets, so observing them would feed back into an endless
+    // width/height oscillation. Chrome changes arrive via chromeKey instead.
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(fit)
     })
     observer.observe(backdrop)
-    observer.observe(header)
-    observer.observe(footer)
     fit()
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
     }
-  }, [backdropRef, panelRef, active])
+  }, [backdropRef, panelRef, active, chromeKey])
 }

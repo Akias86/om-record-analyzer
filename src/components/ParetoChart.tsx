@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ResponsiveContainer,
   ScatterChart,
@@ -8,6 +8,15 @@ import {
   CartesianGrid,
   Tooltip,
 } from 'recharts'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { HStack } from '@astryxdesign/core/HStack'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { Text } from '@astryxdesign/core/Text'
+import { useMediaQuery } from '@astryxdesign/core/hooks'
+import { ScatterChart as ScatterChartIcon } from 'lucide-react'
 import { supportsScore } from '../lib/manifold'
 import type { ParetoPoint } from './pareto/constants'
 import './ParetoChart.css'
@@ -25,7 +34,7 @@ import {
 } from './pareto/constants'
 import { formatTick } from './pareto/ticks'
 import { makeDiamondShape, makePointShape } from './pareto/shapes'
-import { ChartLegend } from './pareto/ChartLegend'
+import { ChartLegend, ChartLegendRow } from './pareto/ChartLegend'
 import { CustomTooltip } from './pareto/CustomTooltip'
 import { PointRecordsModal } from './pareto/PointRecordsModal'
 import { ParetoOverlay } from './pareto/ParetoOverlay'
@@ -38,17 +47,23 @@ import type { PuzzleRecordsData } from '../state/usePuzzleRecords'
 import type { OmRecordDTO } from '../types'
 import type { UserSolutionRecord } from '../state/userSolutions'
 
+const GreenCardMarker = makeDiamondShape(USER_GREEN)
+const RedCardMarker = makeDiamondShape(USER_RED)
+
 interface ParetoChartProps {
   puzzleId: string
   shared: PuzzleRecordsData
   onPlayRecord: (record: OmRecordDTO) => void
   onPlayUserSolution: (record: UserSolutionRecord) => void
   playbackOpen: boolean
+  visible?: boolean
 }
 
-export default function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playbackOpen }: ParetoChartProps) {
+function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playbackOpen, visible = true }: ParetoChartProps) {
   const s = useParetoChartState({ puzzleId, shared })
   const controls = useChartControlsPanel(s.puzzleUserRecords.length > 0)
+  const narrow = useMediaQuery('(max-width: 767px)')
+  const [summaryOpen, setSummaryOpen] = useState(false)
   const [selectedPoint, setSelectedPoint] = useState<{ x: number; y: number } | null>(null)
   const [chartKey, setChartKey] = useState(0)
   const [hoveredUserRecordId, setHoveredUserRecordId] = useState<string | null>(null)
@@ -73,6 +88,13 @@ export default function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUser
     () => (selectedPoint ? (s.pointMap.get(`${selectedPoint.x}|${selectedPoint.y}`) ?? []) : []),
     [selectedPoint, s.pointMap],
   )
+  // A point selection belongs to one puzzle's data: drop it when the puzzle
+  // changes or the selected coordinate disappears, else the modal unmounts
+  // but the stale selection keeps the chart tooltip disabled.
+  useEffect(() => { setSelectedPoint(null) }, [puzzleId])
+  useEffect(() => {
+    if (selectedPoint && selectedRecords.length === 0) setSelectedPoint(null)
+  }, [selectedPoint, selectedRecords])
   const handleSelectPoint = useCallback(
     (p: ParetoPoint) => {
       const records = s.pointMap.get(`${p.x}|${p.y}`) ?? []
@@ -87,31 +109,75 @@ export default function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUser
     [s.pointMap, playPoint],
   )
 
-  if (s.loading) {
-    return <div className="pareto-chart-container"><div className="pareto-chart-loading">Loading records...</div></div>
-  }
-
-  if (s.error) {
-    return <div className="pareto-chart-container"><div className="pareto-chart-error">Error: {s.error}</div></div>
-  }
-
-  if (!shared.recordsReady) {
-    return <div className="pareto-chart-container"><div className="pareto-chart-loading">Loading records...</div></div>
-  }
-
   const ready = s.xMetric !== '' && s.yMetric !== ''
 
-  return (
-    <div
-      ref={controls.containerRef}
-      className={`pareto-chart-container${controls.open ? ' is-controls-open' : ''}${controls.overlay ? ' is-controls-overlay' : ''}`}
-    >
-      <ChartControls state={s} panel={controls} />
-      <div className="pareto-chart-body">
-        <div className="pareto-chart-plot">
-          {ready && s.defaultDomain ? (
+  const userSummaryHeader = (
+    <HStack justify="between" vAlign="center" className="pareto-chart-user-summary-header">
+      <Text type="label" size="sm">Your Solutions</Text>
+      <Badge variant="neutral" label={s.puzzleUserRecords.length} />
+    </HStack>
+  )
+  const userSummaryList = (
+    <div className="pareto-chart-user-list">
+      {s.puzzleUserRecords.map((r) => {
+        const greenManifolds = s.availableManifolds.filter(
+          (m) => supportsScore(m, r.score) && (s.userFrontierByManifold.get(m.id)?.has(r.id) ?? false),
+        )
+        const isGreen = s.manifold
+          ? (s.userFrontierByManifold.get(s.manifold.id)?.has(r.id) ?? false)
+          : greenManifolds.length > 0
+        const CardMarker = isGreen ? GreenCardMarker : RedCardMarker
+        const parts = r.fullScore.split(' ')
+        return (
+          <div
+            key={r.id}
+            className="pareto-chart-user-card"
+            onMouseEnter={() => setHoveredUserRecordId(r.id)}
+            onMouseLeave={() => setHoveredUserRecordId(null)}
+          >
+            <HStack gap={1.5} vAlign="center">
+              <svg width={11} height={11} viewBox="-6 -6 12 12" aria-hidden="true" className="pareto-chart-user-diamond">
+                <CardMarker cx={0} cy={0} />
+              </svg>
+              <button
+                type="button"
+                className="pareto-chart-user-name"
+                title="Play local solution"
+                onClick={() => onPlayUserSolution(r)}
+              >
+                {r.solutionName ?? '(unnamed)'}
+              </button>
+            </HStack>
+            <span className="pareto-chart-user-score">{parts[0]}</span>
+            {parts[1] && <span className="pareto-chart-user-score">{parts[1]}</span>}
+            {greenManifolds.length > 0 && (
+              <span className="pareto-chart-user-chips">
+                {greenManifolds.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`pareto-chart-user-chip ${s.manifoldId === m.id ? 'active' : ''}`}
+                    onClick={() => s.selectManifold(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+
+  // Stable element identity: player open/close and other unrelated renders
+  // must not reconcile 600 scatter points. Hidden pane skips the subtree
+  // entirely (recharts at 0×0 would warn on every update).
+  const plot = useMemo(
+    () =>
+      ready && s.defaultDomain && visible ? (
             <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart key={`${chartKey}-${playbackOpen}`} margin={MARGIN}>
+              <ScatterChart key={chartKey} margin={MARGIN}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                 <XAxis
                   type="number"
@@ -132,11 +198,11 @@ export default function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUser
                   scale={s.yScale}
                   ticks={s.yTicks}
                   tickFormatter={formatTick}
-                  label={{ value: `${s.getLabel(s.yMetric)} →`, angle: -90, position: 'left', offset: 4, style: { fill: 'var(--text)', fontSize: 12, fontWeight: 600 } }}
+                  label={{ value: `${s.getLabel(s.yMetric)} →`, angle: -90, position: 'left', offset: 4, style: { fill: 'var(--text-h)', fontSize: 12, fontWeight: 600 } }}
                   tick={{ fill: 'var(--text)', fontSize: 11 }}
                 />
                 <ParetoOverlay paretoPoints={s.boundaryPoints} />
-                <ChartLegend hasUserPoints={s.userPoints.length > 0} />
+                {!narrow && <ChartLegend hasUserPoints={s.userPoints.length > 0} />}
                 <ZoomHandler
                   onZoom={s.handleZoom}
                   onResetZoom={s.resetZoom}
@@ -164,53 +230,93 @@ export default function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUser
                     ? [<Scatter key={`nf-${cls}`} name={`non-frontier-${cls}`} data={nf} shape={makePointShape(NORMAL_RADIUS, NORMAL_OPACITY, CLASS_COLOR[cls], handleSelectPoint)} isAnimationActive={false} />]
                     : []
                 })}
-                <Tooltip cursor={false} isAnimationActive={false} active={playbackOpen || selectedPoint !== null ? false : undefined} content={<CustomTooltip pointMap={s.pointMap} xLabel={s.getLabel(s.xMetric)} yLabel={s.getLabel(s.yMetric)} />} />
+                <Tooltip
+                  cursor={false}
+                  isAnimationActive={false}
+                  active={selectedPoint !== null ? false : undefined}
+                  content={<CustomTooltip pointMap={s.pointMap} xLabel={s.getLabel(s.xMetric)} yLabel={s.getLabel(s.yMetric)} />}
+                />
               </ScatterChart>
             </ResponsiveContainer>
-          ) : (
+      ) : null,
+    [ready, s, visible, chartKey, narrow, handleSelectPoint, hoveredUserIds, selectedPoint],
+  )
+
+  // Early returns live after every hook: a loading -> ready transition must
+  // not change the hook count (Rules of Hooks).
+  if (s.loading) {
+    return (
+      <div className="pareto-chart-container pareto-chart-state-wrap">
+        <Spinner size="lg" label="Loading records..." />
+      </div>
+    )
+  }
+
+  if (s.error) {
+    return (
+      <div className="pareto-chart-container">
+        <div className="pareto-chart-banner-wrap">
+          <Banner status="error" title="Failed to load records" description={s.error} />
+        </div>
+      </div>
+    )
+  }
+
+  if (!shared.recordsReady) {
+    return (
+      <div className="pareto-chart-container pareto-chart-state-wrap">
+        <Spinner size="lg" label="Loading records..." />
+      </div>
+    )
+  }
+
+  return (
+    <div
+      ref={controls.containerRef}
+      className={`pareto-chart-container${controls.open ? ' is-controls-open' : ''}${controls.overlay ? ' is-controls-overlay' : ''}`}
+    >
+      <ChartControls state={s} panel={controls} />
+      <div className="pareto-chart-body">
+        <div className="pareto-chart-plot">
+          {plot ?? (
             <div className="pareto-chart-placeholder">
-              {ready ? 'No data' : 'Select X and Y metrics to display the chart'}
+              <EmptyState
+                isCompact
+                icon={<ScatterChartIcon size={32} strokeWidth={1.6} />}
+                title={ready ? 'No records match current filters' : 'Select X and Y metrics'}
+                description={
+                  ready
+                    ? 'Try widening boolean filters or switching manifolds in Chart settings.'
+                    : 'Choose an X axis and a Y axis in the Chart settings panel to plot the Pareto frontier.'
+                }
+              />
             </div>
           )}
         </div>
+        {narrow && <ChartLegendRow hasUserPoints={s.userPoints.length > 0} />}
         {s.puzzleUserRecords.length > 0 && (
-          <div className="pareto-chart-user-summary">
-            {s.puzzleUserRecords.map((r) => {
-              const greenManifolds = s.availableManifolds.filter(
-                (m) => supportsScore(m, r.score) && (s.userFrontierByManifold.get(m.id)?.has(r.id) ?? false),
-              )
-              const parts = r.fullScore.split(' ')
-              return (
-                <div
-                  key={r.id}
-                  className="pareto-chart-user-card"
-                  onMouseEnter={() => setHoveredUserRecordId(r.id)}
-                  onMouseLeave={() => setHoveredUserRecordId(null)}
-                >
-                  <button type="button" className="pareto-chart-user-name" title="Play local solution" onClick={() => onPlayUserSolution(r)}>{r.solutionName ?? '(unnamed)'}</button>
-                  <span className="pareto-chart-user-score">{parts[0]}</span>
-                  {parts[1] && <span className="pareto-chart-user-score">{parts[1]}</span>}
-                  {greenManifolds.length > 0 && (
-                    <span className="pareto-chart-user-chips">
-                      {greenManifolds.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          className={`pareto-chart-user-chip ${s.manifoldId === m.id ? 'active' : ''}`}
-                          onClick={() => s.selectManifold(m.id)}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </span>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+          narrow ? (
+            <Collapsible
+              isOpen={summaryOpen}
+              onOpenChange={setSummaryOpen}
+              chevronPosition="start"
+              className="pareto-chart-user-summary pareto-chart-user-summary--narrow"
+              trigger={userSummaryHeader}
+            >
+              {userSummaryList}
+            </Collapsible>
+          ) : (
+            <div className="pareto-chart-user-summary">
+              {userSummaryHeader}
+              {userSummaryList}
+            </div>
+          )
         )}
       </div>
-      {selectedPoint && selectedRecords.length > 0 && (
+      {/* The player is a plain fixed overlay; a native-dialog modal would sit
+          in the top layer above it. Hide (not clear) the selection while
+          playing so closing the player restores the list for another pick. */}
+      {selectedPoint && selectedRecords.length > 0 && !playbackOpen && (
         <PointRecordsModal
           x={selectedPoint.x}
           y={selectedPoint.y}
@@ -222,3 +328,5 @@ export default function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUser
     </div>
   )
 }
+
+export default memo(ParetoChart)

@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
   getSortedRowModel,
 } from '@tanstack/react-table'
 import type { ColumnDef, SortingFn, SortingState } from '@tanstack/react-table'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Banner } from '@astryxdesign/core/Banner'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { Token } from '@astryxdesign/core/Token'
+import { Settings2 } from 'lucide-react'
 import { METRIC_LABELS } from '../../types'
 import type { BoolScoreKey, OmRecordDTO, OmScoreDTO } from '../../types'
 import { formatAreaINF, formatLevelValue, formatScoreNumber, getMetricValue, isInfinityScoreKey } from '../../lib/metrics'
@@ -125,7 +131,7 @@ function metricCellText(score: OmScoreDTO | null, key: string): string {
   return v === null ? '–' : formatScoreNumber(v)
 }
 
-export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTableProps) {
+function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTableProps) {
   const [mode, setMode] = useState<TableMode>(() => (loadSetting('om-table:mode', 'v') === 'inf' ? 'inf' : 'v'))
   const [chains, setChains] = useState<ChainMap>(loadChainMap)
   const [flags, setFlags] = useState<Flags>(loadFlags)
@@ -185,6 +191,7 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
       scores.push(r.score)
       keys.push(r.id ?? `lb-${i}`)
     })
+    const leaderboardScoreCount = scores.length
     for (const r of shared.puzzleUserRecords) {
       scores.push(r.score)
       keys.push(`user-${r.id}`)
@@ -193,7 +200,7 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
       if (!def.enabled) continue
       const parsed = parseCategoryCached(def.expression)
       if (!parsed.ok) continue
-      const holders = evaluateCategoryHolders(parsed.category, type, scores)
+      const holders = evaluateCategoryHolders(parsed.category, type, scores, leaderboardScoreCount)
       const badge: CustomCategoryBadge = { id: def.id, name: def.name, expression: def.expression }
       for (const idx of holders) {
         const key = keys[idx]
@@ -377,10 +384,18 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
     : 'No sort keys.'
 
   if (shared.loading || (!shared.error && !shared.recordsReady)) {
-    return <div className="records-table"><div className="pareto-chart-loading">Loading records...</div></div>
+    return (
+      <div className="records-table records-table-state-wrap">
+        <Spinner size="lg" label="Loading records..." />
+      </div>
+    )
   }
   if (shared.error) {
-    return <div className="records-table"><div className="pareto-chart-error">Error: {shared.error}</div></div>
+    return (
+      <div className="records-table">
+        <Banner status="error" title="Failed to load records" description={shared.error} />
+      </div>
+    )
   }
 
   let leaderboardRank = 0
@@ -388,15 +403,23 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
   return (
     <div className="records-table">
       <div className="records-table-toolbar">
-        <span className="records-table-modes">
-          <button type="button" className={`records-table-mode-btn ${mode === 'v' ? 'active' : ''}`} onClick={() => switchMode('v')}>@V</button>
-          <button type="button" className={`records-table-mode-btn ${mode === 'inf' ? 'active' : ''}`} onClick={() => switchMode('inf')}>@∞</button>
-        </span>
+        <SegmentedControl
+          size="sm"
+          label="Table metric mode"
+          value={mode}
+          onChange={(next) => switchMode(next as TableMode)}
+        >
+          <SegmentedControlItem value="v" label="@V" />
+          <SegmentedControlItem value="inf" label="@∞" />
+        </SegmentedControl>
         <span className="records-table-sort" title={sortTitle}>
           {sortParts.length > 0 ? `Sorted by ${sortParts.join(' → ')}` : 'No sort keys'}
         </span>
         <span className="records-table-count">
-          {leaderboardCount} records{userCount > 0 ? ` · ${userCount} yours` : ''}
+          <Badge
+            variant="neutral"
+            label={`${leaderboardCount} records${userCount > 0 ? ` · ${userCount} yours` : ''}`}
+          />
         </span>
       </div>
       <div className="records-table-wrap">
@@ -463,7 +486,7 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
                       aria-label="Custom categories"
                       onClick={toggleManager}
                     >
-                      {'\u2699'}
+                      <Settings2 size={13} aria-hidden="true" />
                     </button>
                   </span>
                 </th>
@@ -548,7 +571,7 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
                               className="records-table-cat-chip"
                               title={`Custom category ${badge.name}\n${badge.expression}`}
                             >
-                              {badge.name}
+                              <Token size="sm" label={badge.name} description={badge.expression} />
                             </span>
                           ))}
                         </span>
@@ -578,3 +601,6 @@ export default function RecordsTable({ shared, onPlayRecord, onPlayUserSolution 
     </div>
   )
 }
+
+// 600+ rows: skip reconciliation when App state unrelated to the data changes.
+export default memo(RecordsTable)

@@ -6,7 +6,6 @@ import {importTs} from './helpers/import-ts.mjs';
 
 const {useEscapeKey} = await importTs(new URL('../src/components/pareto/useEscapeKey.ts', import.meta.url));
 const {GifViewer} = await importTs(new URL('../src/components/pareto/GifViewer.tsx', import.meta.url));
-const {formatCommitTime} = await importTs(new URL('../src/lib/recordAuthor.ts', import.meta.url));
 
 function deferred() {
   let resolve, reject;
@@ -125,10 +124,10 @@ for (const boundary of ['puzzle', 'local file', 'close', 'unmount']) {
       ? new Response('', {status: 503}) : new Response(String(url)));
     const initial = {puzzleId: 'P1'};
     if (boundary === 'local file') {
-      const {saveUserSolutionFile, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
+      const {saveUserSolution, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
       // Node has no IndexedDB: these are isolated, in-memory fixtures only.
-      await saveUserSolutionFile('review-local-a', new Blob(['local A']));
-      await saveUserSolutionFile('review-local-b', new Blob(['local B']));
+      await saveUserSolution({id: 'review-local-a', solutionKey: 'review-local-a'}, new Blob(['local A']));
+      await saveUserSolution({id: 'review-local-b', solutionKey: 'review-local-b'}, new Blob(['local B']));
       t.after(clearUserSolutionFiles);
       initial.solutionKey = 'review-local-a';
     }
@@ -148,165 +147,3 @@ for (const boundary of ['puzzle', 'local file', 'close', 'unmount']) {
   });
 }
 
-const SHA = 'b01e618e46fb9721c467d7979a74ed82328abd71';
-const solutionUrl = `https://zlbb.faendir.com/l/om/${SHA}/P253/110g-20i-204c-41a-8h-TL`;
-const author = {name: 'Author', url: `https://github.com/zachtronics-leaderboards/om-leaderboard/commit/${SHA}`, committedAt: '2026-10-20T07:48:50.000Z'};
-
-test('attribution renders local commit time outside the author link with the full text in its title', async t => {
-  t.mock.method(globalThis, 'fetch', async () => Response.json({author}));
-  const dom = await viewer(t, {solutionUrl});
-  const row = dom.container.querySelector('.gif-viewer-author');
-  const expected = `by Author at ${formatCommitTime(author.committedAt)}`;
-  assert.equal(row.textContent, expected);
-  assert.equal(row.title, expected);
-  assert.equal(row.querySelectorAll('a').length, 1);
-  assert.equal(row.querySelector('a').textContent, 'Author');
-  assert.equal(row.querySelector('a').href, author.url);
-  const time = row.querySelector('time');
-  assert.equal(time.getAttribute('datetime'), author.committedAt);
-  assert.equal(time.closest('a'), null);
-  assert.equal(time.tabIndex, -1);
-  const label = row.querySelector('.gif-viewer-author-time');
-  assert.equal(label.textContent, ` at ${formatCommitTime(author.committedAt)}`);
-  assert.equal(label.closest('a'), null);
-  assert.equal(label.tabIndex, -1);
-});
-
-for (const committedAt of [undefined, null, 'invalid']) {
-  test(`attribution without a valid time (${committedAt}) preserves only the author link`, async t => {
-    t.mock.method(globalThis, 'fetch', async () => Response.json({author: {...author, committedAt}}));
-    const dom = await viewer(t, {solutionUrl});
-    const row = dom.container.querySelector('.gif-viewer-author');
-    assert.equal(row.textContent, 'by Author');
-    assert.equal(row.title, 'by Author');
-    assert.equal(row.querySelector('a').href, author.url);
-    assert.equal(row.querySelector('time'), null);
-    assert.equal(row.querySelector('.gif-viewer-author-time'), null);
-  });
-}
-
-test('switching records clears the old time and displays the new attribution together', async t => {
-  const requests = [];
-  t.mock.method(globalThis, 'fetch', () => {
-    const request = deferred();
-    requests.push(request);
-    return request.promise;
-  });
-  const dom = await viewer(t, {solutionUrl});
-  await act(async () => requests[0].resolve(Response.json({author})));
-  assert.equal(dom.container.querySelector('time').getAttribute('datetime'), author.committedAt);
-  const nextSha = 'a'.repeat(40);
-  await dom.render({solutionUrl: solutionUrl.replace(SHA, nextSha)});
-  assert.equal(dom.container.querySelector('.gif-viewer-author'), null);
-  const next = {...author, name: 'Next author', url: author.url.replace(SHA, nextSha), committedAt: '2026-11-03T08:34:26.000Z'};
-  await act(async () => requests[1].resolve(Response.json({author: next})));
-  assert.equal(dom.container.querySelector('.gif-viewer-author').textContent, `by Next author at ${formatCommitTime(next.committedAt)}`);
-  assert.equal(dom.container.querySelector('time').getAttribute('datetime'), next.committedAt);
-});
-
-test('reopening the same record retries a failed author request', async t => {
-  let requests = 0;
-  t.mock.method(globalThis, 'fetch', async () => ++requests === 1
-    ? new Response('', {status: 503}) : Response.json({author}));
-  const dom = await viewer(t, {solutionUrl});
-  assert.equal(dom.container.querySelector('.gif-viewer-author'), null);
-  await dom.render({open: false});
-  await dom.render({open: true});
-  assert.equal(requests, 2);
-  assert.equal(dom.container.querySelector('.gif-viewer-author a')?.textContent, 'Author');
-});
-
-for (const result of [author, null]) {
-  test(`reopening reuses the confirmed ${result ? 'author' : 'unknown author'} without another request`, async t => {
-    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({author: result}));
-    const dom = await viewer(t, {solutionUrl});
-    await dom.render({open: false});
-    await dom.render({open: true});
-    assert.equal(fetch.mock.callCount(), 1);
-    assert.equal(dom.container.querySelector('.gif-viewer-author a')?.textContent ?? null, result?.name ?? null);
-    assert.equal(dom.container.querySelector('.gif-viewer-author time')?.getAttribute('datetime') ?? null, result?.committedAt ?? null);
-  });
-}
-
-test('closing cancels pending attribution; its late response cannot replace the retried author', async t => {
-  const requests = [];
-  t.mock.method(globalThis, 'fetch', (_url, options) => {
-    const request = {...deferred(), signal: options.signal};
-    requests.push(request);
-    return request.promise;
-  });
-  const dom = await viewer(t, {solutionUrl});
-  await dom.render({open: false});
-  assert.equal(requests[0].signal.aborted, true);
-  await dom.render({open: true});
-  assert.equal(requests.length, 2);
-  await act(async () => requests[1].resolve(Response.json({author})));
-  await act(async () => requests[0].resolve(Response.json({author: {...author, name: 'Stale author', committedAt: '2020-01-01T00:00:00.000Z'}})));
-  assert.equal(dom.container.querySelector('.gif-viewer-author a')?.textContent, 'Author');
-  assert.equal(dom.container.querySelector('.gif-viewer-author time')?.getAttribute('datetime'), author.committedAt);
-  await dom.render({open: false});
-  await dom.render({open: true});
-  assert.equal(requests.length, 2, 'the successful retry is cached');
-});
-
-test('a hidden viewer makes no author request and local solutions never show remote attribution', async t => {
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({author}));
-  const dom = await viewer(t, {solutionUrl, open: false});
-  assert.equal(fetch.mock.callCount(), 0);
-  await dom.render({open: true});
-  assert.equal(dom.container.querySelector('.gif-viewer-author a')?.textContent, 'Author');
-  await dom.render({solutionKey: 'local-file'});
-  assert.equal(dom.container.querySelector('.gif-viewer-author'), null);
-  await dom.render({open: false});
-  await dom.render({open: true});
-  assert.equal(fetch.mock.callCount(), 1);
-});
-
-for (const comment of [undefined, null, '', '   \n ']) {
-  test(`no comment block for ${JSON.stringify(comment)}`, async t => {
-    const dom = await viewer(t, {comment});
-    assert.equal(dom.container.querySelector('.gif-viewer-comment'), null);
-  });
-}
-
-test('a single-line comment renders clamped in the header without a toggle', async t => {
-  const dom = await viewer(t, {comment: 'Can comments be added now?'});
-  const text = dom.container.querySelector('.gif-viewer-comment-text');
-  assert.ok(text.closest('.gif-viewer-header'), 'the comment belongs to the header');
-  assert.equal(text.textContent, 'Can comments be added now?');
-  assert.ok(text.className.includes('gif-viewer-comment-text--clamped'));
-  assert.equal(dom.container.querySelector('.gif-viewer-comment-toggle'), null);
-});
-
-test('a multi-line comment collapses to one line and expands/collapses on click', async t => {
-  const dom = await viewer(t);
-  // happy-dom has no layout: fake the overflow a clamped second line would cause.
-  Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', {configurable: true, get: () => 54});
-  const comment = 'First line\nSecond line';
-  await dom.render({comment});
-  const text = dom.container.querySelector('.gif-viewer-comment-text');
-  assert.equal(text.textContent, comment);
-  assert.ok(text.className.includes('gif-viewer-comment-text--clamped'));
-  const toggle = dom.button('Expand');
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  await dom.click('Expand');
-  assert.ok(!dom.container.querySelector('.gif-viewer-comment-text').className.includes('--clamped'));
-  assert.equal(dom.button('Collapse').getAttribute('aria-expanded'), 'true');
-  await dom.click('Collapse');
-  assert.ok(dom.container.querySelector('.gif-viewer-comment-text').className.includes('--clamped'));
-  assert.equal(dom.button('Expand').getAttribute('aria-expanded'), 'false');
-  await act(async () => dom.container.querySelector('.gif-viewer-comment-text').click());
-  assert.equal(dom.button('Collapse').getAttribute('aria-expanded'), 'true', 'clicking the text also expands');
-});
-
-test('switching records resets the expanded comment state', async t => {
-  const dom = await viewer(t);
-  Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', {configurable: true, get: () => 54});
-  await dom.render({comment: 'First comment\nmore'});
-  await dom.click('Expand');
-  await dom.render({comment: 'Second comment\nmore'});
-  const text = dom.container.querySelector('.gif-viewer-comment-text');
-  assert.equal(text.textContent, 'Second comment\nmore');
-  assert.ok(text.className.includes('--clamped'));
-  assert.equal(dom.button('Expand').getAttribute('aria-expanded'), 'false');
-});

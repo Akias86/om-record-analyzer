@@ -2,50 +2,88 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {importTs} from './helpers/import-ts.mjs';
 
-const {saveUserSolutionFile, readUserSolutionFile, deleteUserSolutionFile, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
+const {saveUserSolution, readUserSolutionFile, readUserSolutions, clearUserSolutionFiles} = await importTs(new URL('../src/lib/userSolutionFiles.ts', import.meta.url));
 const {loadSolutionBytes} = await importTs(new URL('../src/lib/player/solution.ts', import.meta.url));
 
-// Small IDB transaction double; the browser smoke checks also use real IndexedDB.
+// Queue requests in transaction order and publish writes only on completion.
 function fakeIndexedDB() {
-  const values = new Map();
+  const stores = new Map([['solutions', new Map()]]);
+  let version = 1;
   let connection;
+  let previous = Promise.resolve();
   const api = {
     failWrites: false,
     delayReads: false,
     waiting: [],
-    values,
+    values: stores.get('solutions'),
     close() { connection?.onversionchange(); },
-    open(name, version) {
+    open(name, requestedVersion) {
       assert.equal(name, 'om-user-solution-files');
-      assert.equal(version, 1);
+      assert.equal(requestedVersion, 2);
       const request = {};
       connection = {
         close() {},
-        createObjectStore(store) { assert.equal(store, 'solutions'); },
-        transaction(store, mode) {
-          assert.equal(store, 'solutions');
+        createObjectStore(store) {
+          const values = new Map();
+          stores.set(store, values);
+          return {createIndex() {}, put: (value, key) => values.set(key, structuredClone(value))};
+        },
+        transaction(names, mode) {
           const tx = {};
-          const action = (run, write = false) => {
-            const result = {};
+          const jobs = [];
+          tx.objectStore = name => {
+            const add = (run, write = false) => {
+              const request = {};
+              jobs.push(copies => {
+                if (write && name === 'solutions' && api.failWrites) throw new Error('Quota exceeded');
+                request.result = run(copies.get(name));
+                request.onsuccess?.();
+              });
+              return request;
+            };
+            return {
+              put: (value, key) => add(values => values.set(key, structuredClone(value)), true),
+              get: key => add(values => values.get(key)),
+              getAll: () => add(values => [...values.values()]),
+              delete: key => add(values => values.delete(key), true),
+              clear: () => add(values => values.clear(), true),
+              index: () => ({count: key => add(values => [...values.values()].filter(r => r.solutionKey === key).length)}),
+            };
+          };
+          previous = previous.then(() => new Promise(resolve => {
             const complete = () => {
-              if (write && api.failWrites) { tx.error = new Error('Quota exceeded'); tx.onabort(); }
-              else { result.result = run(); tx.oncomplete(); }
+              const copies = new Map(names.map(name => [name, new Map(stores.get(name))]));
+              try {
+                for (const job of jobs) job(copies);
+                if (mode === 'readwrite') {
+                  for (const [name, copy] of copies) {
+                    const values = stores.get(name);
+                    values.clear();
+                    for (const [key, value] of copy) values.set(key, value);
+                  }
+                }
+                tx.oncomplete();
+              } catch (error) {
+                tx.error = error;
+                tx.onabort();
+              } finally {
+                resolve();
+              }
             };
             if (mode === 'readonly' && api.delayReads) api.waiting.push(complete);
-            else queueMicrotask(complete);
-            return result;
-          };
-          tx.objectStore = () => ({
-            put: (file, key) => action(() => { values.set(key, structuredClone(file)); return key; }, true),
-            get: key => action(() => values.get(key)),
-            delete: key => action(() => values.delete(key), true),
-            clear: () => action(() => values.clear(), true),
-          });
+            else complete();
+          }));
           return tx;
         },
       };
       request.result = connection;
-      queueMicrotask(() => { request.onupgradeneeded(); request.onsuccess(); });
+      queueMicrotask(() => {
+        if (version < requestedVersion) {
+          request.onupgradeneeded({oldVersion: version});
+          version = requestedVersion;
+        }
+        request.onsuccess();
+      });
       return request;
     },
   };
@@ -53,28 +91,47 @@ function fakeIndexedDB() {
 }
 
 const db = fakeIndexedDB();
-globalThis.indexedDB = db;
 
 const sample = () => new Blob([new Uint8Array([3, 1, 4, 1, 5])]);
+const solution = (id, solutionKey = id) => ({
+  id, solutionKey, puzzleId: 'P007', puzzleType: 'NORMAL', solutionName: 'save', score: {},
+});
+const saveFile = key => saveUserSolution(solution(key), sample());
 
-test('solution blobs persist separately from score metadata and survive a reopened database', async () => {
-  assert.equal(await saveUserSolutionFile('test-persist', sample()), true);
-  assert.ok(db.values.get('test-persist') instanceof Blob);
-  db.close();
-  assert.deepEqual([...new Uint8Array(await readUserSolutionFile('test-persist'))], [3, 1, 4, 1, 5]);
+test('the version 1 migration retains existing links and independent writes survive a reopen', async () => {
+  globalThis.indexedDB = db;
+  const previous = globalThis.localStorage;
+  const legacy = solution('legacy-id', 'legacy-blob');
+  let legacyJson = JSON.stringify([legacy]);
+  globalThis.localStorage = {getItem: () => legacyJson, removeItem: () => { legacyJson = null; }};
+  try {
+    db.values.set(legacy.solutionKey, sample());
+    const snapshotA = await readUserSolutions();
+    const snapshotB = await readUserSolutions();
+    assert.equal(snapshotA[0].id, legacy.id);
+    assert.equal(legacyJson, null);
+    assert.deepEqual(snapshotB, snapshotA);
+    assert.deepEqual(await Promise.all([saveFile('tab-a'), saveFile('tab-b')]), [true, true]);
+    db.close();
+    assert.deepEqual((await readUserSolutions()).map(r => r.id).sort(), [legacy.id, 'tab-a', 'tab-b']);
+    assert.equal((await readUserSolutionFile(legacy.solutionKey)).byteLength, 5);
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
+  }
 });
 
-test('deleting a replaced file removes both the persisted blob and the session copy', async () => {
-  await saveUserSolutionFile('test-delete', sample());
-  assert.ok(db.values.has('test-delete'));
-  await deleteUserSolutionFile('test-delete');
-  assert.equal(db.values.has('test-delete'), false);
-  assert.equal(await readUserSolutionFile('test-delete'), null);
-  await deleteUserSolutionFile('test-delete'); // idempotent
+test('a replacement keeps shared bytes until the last reference changes', async () => {
+  assert.equal(await saveUserSolution(solution('copy-a', 'shared'), sample()), true);
+  assert.equal(await saveUserSolution(solution('copy-b', 'shared'), sample()), true);
+  assert.equal(await saveUserSolution(solution('copy-a', 'replacement'), sample()), true);
+  assert.ok(db.values.has('shared'));
+  assert.equal(await saveUserSolution(solution('copy-b', 'replacement'), sample()), true);
+  assert.equal(db.values.has('shared'), false);
 });
 
 test('each playback/download gets a fresh buffer; transferring one never detaches the stored file', async () => {
-  await saveUserSolutionFile('test-copy', sample());
+  await saveFile('test-copy');
   const first = await loadSolutionBytes(null, 'test-copy', new AbortController().signal);
   const transferred = structuredClone(first, {transfer: [first]});
   assert.equal(first.byteLength, 0);
@@ -86,20 +143,22 @@ test('each playback/download gets a fresh buffer; transferring one never detache
 test('failed persistent writes retain a playable session copy and report non-persistence', async () => {
   db.failWrites = true;
   try {
-    assert.equal(await saveUserSolutionFile('test-quota', sample()), false);
+    assert.equal(await saveFile('test-quota'), false);
     assert.equal(db.values.has('test-quota'), false);
+    assert.ok(!(await readUserSolutions()).some(r => r.id === 'test-quota'));
     assert.equal((await readUserSolutionFile('test-quota')).byteLength, 5);
   } finally { db.failWrites = false; }
-  assert.equal(await saveUserSolutionFile('test-quota', sample()), true);
+  assert.equal(await saveFile('test-quota'), true);
   assert.equal((await readUserSolutionFile('test-quota')).byteLength, 5);
 });
 
 test('clearing removes both persistent and session-only solution files', async () => {
   db.failWrites = true;
-  await saveUserSolutionFile('test-session', sample());
+  await saveFile('test-session');
   db.failWrites = false;
-  await saveUserSolutionFile('test-disk', sample());
-  await clearUserSolutionFiles();
+  await saveFile('test-disk');
+  assert.equal(await clearUserSolutionFiles(), true);
+  assert.deepEqual(await readUserSolutions(), []);
   assert.equal(db.values.size, 0);
   assert.equal(await readUserSolutionFile('test-session'), null);
   assert.equal(await readUserSolutionFile('test-disk'), null);
@@ -115,7 +174,7 @@ test('missing local files do not fall through to a remote URL and explain re-upl
 });
 
 test('local playback checks cancellation before and after IndexedDB reads', async () => {
-  await saveUserSolutionFile('test-abort', sample());
+  await saveFile('test-abort');
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(loadSolutionBytes(null, 'test-abort', controller.signal), {name: 'AbortError'});
