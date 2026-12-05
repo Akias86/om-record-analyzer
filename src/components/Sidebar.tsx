@@ -99,12 +99,6 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
     }
   }, [expandGroupId])
 
-  useEffect(() => {
-    if (!selectedPuzzleId) return
-    const el = document.getElementById(`puzzle-${selectedPuzzleId}`)
-    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [selectedPuzzleId, expandedGroups])
-
   const prevGreenCountRef = useRef(0)
   useEffect(() => {
     const greenCount = frontierSummary?.greenCount ?? 0
@@ -154,6 +148,30 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
     }
     return results
   }, [tree, query])
+
+  const selectionReveal = useRef({ puzzleId: selectedPuzzleId, done: false })
+  useEffect(() => {
+    if (selectionReveal.current.puzzleId !== selectedPuzzleId) {
+      selectionReveal.current = { puzzleId: selectedPuzzleId, done: false }
+    }
+    const reveal = selectionReveal.current
+    if (!selectedPuzzleId || reveal.done) return
+    const row = document.getElementById(`puzzle-${selectedPuzzleId}`)
+    if (!row || row.closest('[inert]')) return
+
+    // Wait for the group to stop clipping the row before scrolling to it.
+    const transitions: Promise<Animation>[] = []
+    for (let group = row.closest('[role="group"]'); group; group = group.parentElement?.closest('[role="group"]') ?? null) {
+      transitions.push(...group.getAnimations().map((animation) => animation.finished))
+    }
+    let active = true
+    void Promise.allSettled(transitions).then(() => {
+      if (!active) return
+      reveal.done = true
+      row.scrollIntoView({ block: 'nearest' })
+    })
+    return () => { active = false }
+  }, [selectedPuzzleId, tree, searchResults, expandedCollections, expandedGroups])
 
   const footerContent = (
     <div
