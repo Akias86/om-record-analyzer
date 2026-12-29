@@ -10,7 +10,7 @@ const {GifViewer} = await importTs(new URL('../src/components/pareto/GifViewer.t
 const styles = await Promise.all(['../src/components/ParetoChart.css', '../src/components/pareto/GifViewer.css']
   .map(path => readFile(new URL(path, import.meta.url), 'utf8')));
 
-async function viewer(t, {solutionResponse, ...initial} = {}) {
+async function viewer(t, {solutionResponse, loadReply, ...initial} = {}) {
   const dom = createDom(t);
   // Happy DOM has no layout engine. Model the same chrome in both modes so
   // these tests can exercise the shared viewport-fitting hook on resize/zoom.
@@ -53,9 +53,11 @@ async function viewer(t, {solutionResponse, ...initial} = {}) {
       if (message.type === 'pause') state = {...state, playing: false};
       const type = message.type === 'init' ? 'ready' : message.type === 'load' ? 'loaded' : 'ack';
       const payload = type === 'ready' ? {capabilities: []} : {state: {...state}};
-      queueMicrotask(() => dom.window.dispatchEvent(new dom.window.MessageEvent('message', {
+      const reply = () => dom.window.dispatchEvent(new dom.window.MessageEvent('message', {
         source: frameWindow, origin: 'https://player.test', data: packet(type, message.requestId, message.session, payload),
-      })));
+      }));
+      if (type === 'loaded' && loadReply) loadReply.then(reply);
+      else queueMicrotask(reply);
     },
   };
   t.mock.getter(dom.window.HTMLIFrameElement.prototype, 'contentWindow', () => frameWindow);
@@ -90,6 +92,20 @@ async function viewer(t, {solutionResponse, ...initial} = {}) {
     }),
   };
 }
+
+test('a title arriving during load reaches the player once without reloading the record', async t => {
+  const pending = Promise.withResolvers();
+  const dom = await viewer(t, {loadReply: pending.promise});
+  assert.equal(dom.posts.at(-1).type, 'load');
+  await dom.render({puzzleName: 'Updated puzzle'});
+  await act(async () => pending.resolve());
+  assert.deepEqual(dom.posts.slice(1).map(message => message.type), ['load', 'speed', 'play', 'title']);
+  assert.equal(dom.posts.at(-1).payload.title, 'Updated puzzle');
+  await dom.render({open: false});
+  const start = dom.posts.length;
+  await dom.render({open: true});
+  assert.deepEqual(dom.posts.slice(start).map(message => message.type), ['seek', 'speed', 'play']);
+});
 
 for (const localFirst of [false, true]) {
   test(`local and remote loads omit retired fields and retain source identity (local first: ${localFirst})`, async t => {

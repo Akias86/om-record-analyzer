@@ -11,7 +11,7 @@ A web tool for analyzing **Opus Magnum** (a Zachtronics puzzle game) records. It
 - **Local Solution Verification** — upload `.solution` files (exported Opus Magnum saves) and verify them entirely in the browser via a compiled WebAssembly engine. Scores are computed locally — no server-side simulation.
 - **Frontier Detection** — your verified solutions are overlaid on the leaderboard chart and classified as "on frontier" (green) or "off frontier" (red). After upload, the sidebar lists exactly which of your solutions reached the Pareto frontier, across which manifolds.
 - **Batch Verification Page** — a dedicated `#/validator` route for dropping a folder of `.solution` files and verifying them all at once with a pass/fail/skip table.
-- **Solution Playback** — embedded [Opus Magnum Web Player](https://om-player.pages.dev/) player, initialized once per page and kept warm across records, with play/pause, cycle stepping, speed controls and solution downloads, while retaining the independent omclone **Preview** button. Falls back to the recorded GIF/video when solution files or WebGPU are unavailable.
+- **Solution Playback** — The embedded [Opus Magnum Web Player](https://om-player.pages.dev/) loads on first use and stays available between records. Play, pause, step by cycle, change speed, download solutions or open the independent omclone **Preview**. When the solution or WebGL 2 is unavailable, the viewer falls back to the recorded GIF or video if available.
 - **API Proxy** — a Cloudflare Worker proxies requests to the leaderboard API (`zlbb.faendir.com`), avoiding CORS and keeping the API base configurable.
 
 ### Score compatibility
@@ -65,7 +65,7 @@ Open the local dev server (Vite prints the URL). The dev server also runs the Cl
 
 ## Player Configuration
 
-The standalone `om-render/web-player` origin defaults to `https://om-player.pages.dev`; the embedded player uses its site root (`/`), not the old simulator's `/player/` endpoint. Like `LEADERBOARD_API`, configure the **Worker runtime binding** `PLAYER_ORIGIN` in `wrangler.jsonc`:
+The embedded `om-web-player` uses the root path (`/`) of `https://om-player.pages.dev` by default. Configure the **Worker runtime binding** `PLAYER_ORIGIN` in `wrangler.jsonc`.
 
 ```jsonc
 "vars": {
@@ -78,7 +78,9 @@ Real-time playback always uses collision detection for both leaderboard and loca
 
 The playback area follows the native GIF's 826:647 aspect ratio (up to 826×647 CSS pixels), and the dialog fits the available viewport without padding around the image. The player draws into a fixed 826×647 canvas; browser zoom is left to the browser, without DPR compensation.
 
-For local development, copy `.dev.vars.example` to `.dev.vars`; use `PLAYER_ORIGIN=http://127.0.0.1:4174` for a locally running `om-render/web-player`, then restart `pnpm dev`. In production, update the Worker binding through Wrangler configuration or secrets and refresh the page; **no frontend rebuild is required**. The first playback reads `/api/config` without caching it; the persistent player keeps that origin for the page session. This endpoint exposes only the public player origin, not other bindings or secrets. WebGPU requires HTTPS or localhost and a supported browser; remote solution downloads require CORS.
+For local development, copy `.dev.vars.example` to `.dev.vars`. If your local player runs on port 4174, set `PLAYER_ORIGIN=http://127.0.0.1:4174` and restart `pnpm dev`. In production, update the Worker binding and refresh the page. **No frontend rebuild is required**. Remote solution downloads require CORS.
+
+The first playback fetches `/api/config`. This uncached endpoint exposes only the public player origin. Closing the dialog pauses the player and keeps it available for the page session. The player sets a 30-day HTTP cache lifetime for its versioned runtime assets.
 
 ### Local solution playback
 

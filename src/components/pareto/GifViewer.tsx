@@ -21,7 +21,7 @@ interface GifViewerProps {
   puzzleName: string | null
   comment?: string | null
   onClose: () => void
-  /** Override the complete om-render/web-player URL for this viewer. */
+  /** Override the complete om-web-player URL for this viewer. */
   playerUrl?: string
 }
 
@@ -64,7 +64,9 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
   const [playerLoaded, setPlayerLoaded] = useState(false)
   const [speed, setSpeed] = useState(DEFAULT_PLAYBACK_SPEED)
   const [fallback, setFallback] = useState(!hasSolution || !puzzleId)
-  const playbackSource = JSON.stringify([puzzleId, solutionKey ?? solutionUrl, url])
+  const solutionSource = solutionKey ? `local:${solutionKey}` : `url:${solutionUrl ?? ''}`
+  const sourceKey = JSON.stringify([puzzleId, solutionSource])
+  const playbackSource = JSON.stringify([sourceKey, url])
   const [recordingSource, setRecordingSource] = useState<string | null>(null)
   const recording = recordingSource === playbackSource
   const showRecording = fallback || recording
@@ -77,9 +79,8 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
   const [actionError, setActionError] = useState('')
   const stateRef = useRef<PlayerState | null>(null)
   const loadAbort = useRef<AbortController | null>(null)
-  const loadedSource = useRef<string | null>(null)
-  const loadedTitle = useRef('')
-  const playerLoadedRef = useRef(false)
+  // The iframe can keep a record loaded while the controls wait for a seek.
+  const loadedRecord = useRef<{ source: string; title: string } | null>(null)
   const filenameRef = useRef(filename)
   const puzzleNameRef = useRef(puzzleName)
   const bytesCache = useRef(new Map<string, ArrayBuffer>())
@@ -89,10 +90,14 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
   useEscapeKey(backdropRef, onClose, open)
   usePlayerLayout(backdropRef, panelRef, open, `${commentOpen}|${comment ?? ''}|${title}|${state?.playing}|${state?.victoryCycle}|${state?.analysisStatus}|${reason}|${actionError}|${fallback}|${recording}`)
 
-  const rememberBytes = useCallback((key: string, bytes: ArrayBuffer) => {
-    if (bytes.byteLength > 8 * 1024 * 1024) return
+  const readBytes = useCallback(async (key: string, signal: AbortSignal, load: () => Promise<ArrayBuffer>) => {
+    signal.throwIfAborted()
     const cache = bytesCache.current
-    if (cache.has(key)) return
+    const cached = cache.get(key)
+    if (cached) return cached
+    const bytes = await load()
+    signal.throwIfAborted()
+    if (bytes.byteLength > 8 * 1024 * 1024 || cache.has(key)) return bytes
     while (cache.size && bytesCacheSize.current + bytes.byteLength > 32 * 1024 * 1024) {
       const oldest = cache.keys().next().value
       if (oldest === undefined) break
@@ -102,38 +107,24 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
     }
     cache.set(key, bytes)
     bytesCacheSize.current += bytes.byteLength
+    return bytes
   }, [])
 
   const readPuzzle = useCallback(async (signal: AbortSignal) => {
-    signal.throwIfAborted()
     if (!puzzleId) throw new Error('No puzzle is available')
-    const key = `puzzle:${puzzleId}`
-    const cached = bytesCache.current.get(key)
-    if (cached) return cached
-    const bytes = await fetchBytes(`/puzzles/${encodeURIComponent(puzzleId)}.puzzle`, signal)
-    signal.throwIfAborted()
-    rememberBytes(key, bytes)
-    return bytes
-  }, [puzzleId, rememberBytes])
+    return readBytes(`puzzle:${puzzleId}`, signal, () => fetchBytes(`/puzzles/${encodeURIComponent(puzzleId)}.puzzle`, signal))
+  }, [puzzleId, readBytes])
 
-  const readSolution = useCallback(async (signal: AbortSignal) => {
-    signal.throwIfAborted()
-    const key = solutionKey ? `local:${solutionKey}` : `url:${solutionUrl}`
-    const cached = bytesCache.current.get(key)
-    if (cached) return cached
-    const bytes = await loadSolutionBytes(solutionUrl, solutionKey, signal)
-    signal.throwIfAborted()
-    rememberBytes(key, bytes)
-    return bytes
-  }, [solutionUrl, solutionKey, rememberBytes])
+  const readSolution = useCallback((signal: AbortSignal) => {
+    return readBytes(solutionSource, signal, () => loadSolutionBytes(solutionUrl, solutionKey, signal))
+  }, [solutionSource, solutionUrl, solutionKey, readBytes])
 
   const failClient = useCallback((error: Error) => {
     if (isPlayerAbort(error)) return
     setReason(`Real-time player unavailable: ${error.message}`)
     setFallback(true)
     setPlayerLoaded(false)
-    playerLoadedRef.current = false
-    loadedSource.current = null
+    loadedRecord.current = null
     loadAbort.current?.abort()
     const client = clientRef.current
     clientRef.current = null
@@ -153,14 +144,12 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
       setState(null)
       stateRef.current = null
       setPlayerLoaded(false)
-      playerLoadedRef.current = false
-      loadedSource.current = null
+      loadedRecord.current = null
       return
     }
     const controller = new AbortController()
     loadAbort.current = controller
-    let active = true
-    const sourceKey = `${puzzleId}\u0000${solutionKey ? `local:${solutionKey}` : `url:${solutionUrl ?? ''}`}`
+    const { signal } = controller
     const loadPlayer = async () => {
       setActionError('')
       setReason('')
@@ -168,9 +157,8 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
       setPlayerLoaded(false)
       let client = clientRef.current
       if (!client) {
-        const configuredUrl = playerUrl ?? await fetchPlayerUrl(controller.signal)
-        controller.signal.throwIfAborted()
-        if (!active) return
+        const configuredUrl = playerUrl ?? await fetchPlayerUrl(signal)
+        signal.throwIfAborted()
         const iframe = iframeRef.current
         if (!iframe) throw new Error('Player iframe is unavailable.')
         let created: PlayerClient | null = null
@@ -187,65 +175,55 @@ export function GifViewer({ open, url, title, solutionUrl, solutionKey, fileName
         clientRef.current = created
         client = created
       }
-      if (!active || controller.signal.aborted) return
-      if (loadedSource.current === sourceKey && playerLoadedRef.current) {
+      signal.throwIfAborted()
+      let record = loadedRecord.current
+      if (record?.source === sourceKey) {
         await client.seek(0)
-        if (!active || controller.signal.aborted) return
-        await client.setSpeed(DEFAULT_PLAYBACK_SPEED)
-        if (!active || controller.signal.aborted) return
-        if (!recordingRef.current) await client.play()
-        if (!active || controller.signal.aborted) return
-        setPlayerLoaded(true)
-        return
+      } else {
+        loadedRecord.current = null
+        setState(null)
+        stateRef.current = null
+        const [puzzle, solution] = await Promise.all([readPuzzle(signal), readSolution(signal)])
+        signal.throwIfAborted()
+        record = { source: sourceKey, title: puzzleNameRef.current || '' }
+        await client.load({
+          puzzle: { name: `${puzzleId}.puzzle`, bytes: puzzle },
+          solution: { name: filenameRef.current, bytes: solution },
+          title: record.title,
+          autoplay: false,
+          signal,
+        })
       }
-      setPlayerLoaded(false)
-      playerLoadedRef.current = false
-      setState(null)
-      stateRef.current = null
-      const [puzzle, solution] = await Promise.all([
-        readPuzzle(controller.signal),
-        readSolution(controller.signal),
-      ])
-      if (!active || controller.signal.aborted) return
-      await client.load({
-        puzzle: { name: `${puzzleId}.puzzle`, bytes: puzzle },
-        solution: { name: filenameRef.current, bytes: solution },
-        title: puzzleNameRef.current || undefined,
-        autoplay: false,
-        signal: controller.signal,
-      })
-      if (!active || controller.signal.aborted) return
+      signal.throwIfAborted()
       await client.setSpeed(DEFAULT_PLAYBACK_SPEED)
-      if (!active || controller.signal.aborted) return
+      signal.throwIfAborted()
       // A mode switch during loading must not start hidden simulator playback.
       if (!recordingRef.current) await client.play()
-      if (!active || controller.signal.aborted) return
-      loadedSource.current = sourceKey
-      loadedTitle.current = puzzleNameRef.current || ''
-      playerLoadedRef.current = true
+      signal.throwIfAborted()
+      loadedRecord.current = record
       setPlayerLoaded(true)
     }
     loadPlayer().catch((error) => {
-      if (!active || controller.signal.aborted || isPlayerAbort(error)) return
+      if (signal.aborted || isPlayerAbort(error)) return
       failClient(error instanceof Error ? error : new Error(String(error)))
     })
     return () => {
-      active = false
       controller.abort()
       if (loadAbort.current === controller) loadAbort.current = null
     }
-  }, [open, playerUrl, solutionUrl, solutionKey, hasSolution, puzzleId, readPuzzle, readSolution, failClient, url])
+  }, [open, playerUrl, sourceKey, hasSolution, puzzleId, readPuzzle, readSolution, failClient, url])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !playerLoaded) return
     const client = clientRef.current
+    const record = loadedRecord.current
     const next = puzzleName || ''
-    if (!client || !playerLoadedRef.current || loadedTitle.current === next) return
-    loadedTitle.current = next
+    if (!client || !record || record.title === next) return
+    record.title = next
     void client.setTitle(next).catch((error: Error) => {
       if (!isPlayerAbort(error)) setActionError(error.message)
     })
-  }, [open, puzzleName])
+  }, [open, playerLoaded, puzzleName])
 
   // Keep the player alive, but scope downloads/popups to the open record.
   // Aborted completions must not overwrite the next record's action state.

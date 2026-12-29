@@ -190,8 +190,7 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
     }
     return null
   }, [detail, playingRecord, playingUser])
-  // Keep the player mounted across close/reopen so its WebGPU context, atlas
-  // and WASM instance survive. The route only controls visibility.
+  // Keep the iframe mounted to reuse its WebGL 2 context, textures and WASM instance.
   const [lastPlayback, setLastPlayback] = useState<PlaybackView | null>(null)
   useEffect(() => {
     if (activePlayback) setLastPlayback(activePlayback)
