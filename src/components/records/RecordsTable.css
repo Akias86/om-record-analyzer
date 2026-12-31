@@ -24,6 +24,14 @@
   flex-shrink: 0;
 }
 
+.records-table-victory {
+  flex-shrink: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  border: thin solid var(--border);
+  border-radius: var(--radius-element);
+  background: var(--card-bg);
+}
+
 .records-table-sort {
   min-width: 0;
   overflow: hidden;
@@ -180,7 +188,8 @@
   opacity: 1;
 }
 
-.records-table-flag-overlap {
+.records-table-flag-overlap,
+.records-table--ollb .records-table-flag-trackless {
   border-left: 1px solid var(--border);
 }
 
@@ -245,7 +254,8 @@
   text-overflow: ellipsis;
 }
 
-.records-table-td-cat:has(.records-table-cat-chips) {
+.records-table-td-cat:has(.records-table-cat-chips),
+.records-table--ollb .records-table-td-cat {
   white-space: normal;
 }
 

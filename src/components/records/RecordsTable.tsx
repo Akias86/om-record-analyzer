@@ -9,6 +9,7 @@ import { Badge } from '@astryxdesign/core/Badge'
 import { Banner } from '@astryxdesign/core/Banner'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Spinner } from '@astryxdesign/core/Spinner'
+import { Text } from '@astryxdesign/core/Text'
 import { Token } from '@astryxdesign/core/Token'
 import { Settings2 } from 'lucide-react'
 import { METRIC_LABELS } from '../../types'
@@ -23,7 +24,7 @@ import { compareMetric } from '../../lib/manifold'
 import { evaluateCategoryHolders, parseCategoryCached } from '../../lib/customCategories'
 import type { CustomCategoryBadge } from '../../lib/customCategories'
 import { useCustomCategories } from '../../state/useCustomCategories'
-import { CLASS_COLOR, USER_GREEN, USER_RED } from '../pareto/constants'
+import { CLASS_COLOR, OLLB_CLASS_COLOR, USER_GREEN, USER_RED } from '../pareto/constants'
 import { makeDiamondShape } from '../pareto/shapes'
 import type { PuzzleRecordsData } from '../../state/usePuzzleRecords'
 import type { UserSolutionRecord } from '../../state/userSolutions'
@@ -34,15 +35,22 @@ const GreenUserMarker = makeDiamondShape(USER_GREEN)
 const RedUserMarker = makeDiamondShape(USER_RED)
 
 type TableMode = 'v' | 'inf'
+type ChainMap = Record<string, string[]>
 
 // Default sort chains per mode: leftmost = primary key, all numeric
 // ascending ("smaller is better", including rate which counts cycles per
 // output). @∞ uses the infinity-family metrics in place of their victory
 // counterparts; R sits where C does in the victory chain.
-const MODE_CHAINS: Record<TableMode, string[]> = {
+const MODE_CHAINS: ChainMap = {
   v: ['cost', 'cycles', 'area', 'instructions', 'height', 'width', 'boundingHex'],
   inf: ['cost', 'rate', 'areaINF', 'instructions', 'heightINF', 'widthINF', 'boundingHexINF'],
 }
+
+const OLLB_CHAINS: ChainMap = {
+  normal: ['cost', 'cycles', 'area', 'instructions'],
+  production: ['cost', 'cycles', 'instructions', 'area'],
+}
+const OLLB_FLAGS = ['trackless'] as const
 
 // Single-letter header notation, matching the letters used in zlbb score
 // strings (40g/143c/12a/6i/...); @∞ metrics carry a superscript ∞.
@@ -65,7 +73,6 @@ const METRIC_LETTERS: Record<string, { letter: string; inf?: boolean }> = {
 // first, false first, and off. Only flag columns react to sort clicks.
 const FLAG_GLYPHS: Record<Exclude<FlagState, null>, string> = { asc: '▴', desc: '▾' }
 const FLAG_LABELS: Record<BoolScoreKey, string> = { overlap: 'Overlap', trackless: 'Trackless', looping: 'Looping' }
-const FLAG_COLORS: Record<BoolScoreKey, string> = CLASS_COLOR
 const FLAG_TITLES: Record<BoolScoreKey, string> = {
   overlap: 'Overlap — click to cycle sort: ▴ false first / ▾ true first / − off',
   trackless: 'Trackless — click to cycle sort: − off / ▾ true first / ▴ false first',
@@ -86,35 +93,22 @@ interface TableRow {
   userRecord: UserSolutionRecord | null
 }
 
-type ChainMap = Record<TableMode, string[]>
-
-function loadChainMap(): ChainMap {
+function loadChainMap(prefix: string, defaults: ChainMap): ChainMap {
   try {
-    const saved = localStorage.getItem('om-table:chain')
+    const saved = localStorage.getItem(prefix + 'chain')
     if (saved) {
-      const parsed = JSON.parse(saved) as Partial<ChainMap>
-      if (
-        parsed.v && parsed.inf &&
-        parsed.v.length === MODE_CHAINS.v.length && parsed.inf.length === MODE_CHAINS.inf.length &&
-        parsed.v.every((k) => MODE_CHAINS.v.includes(k)) &&
-        parsed.inf.every((k) => MODE_CHAINS.inf.includes(k))
-      ) return { v: parsed.v, inf: parsed.inf }
+      const parsed = JSON.parse(saved) as ChainMap
+      if (Object.entries(defaults).every(([mode, keys]) =>
+        Array.isArray(parsed[mode]) && parsed[mode].length === keys.length &&
+        keys.every((key) => parsed[mode].includes(key))
+      )) return parsed
     }
   } catch { }
-  return { v: [...MODE_CHAINS.v], inf: [...MODE_CHAINS.inf] }
-}
-
-function loadFlags(): Flags {
-  try {
-    const saved = localStorage.getItem('om-table:flags')
-    if (saved) {
-      return parseFlags(saved)
-    }
-  } catch { }
-  return parseFlags(null)
+  return defaults
 }
 
 interface RecordsTableProps {
+  ollb?: boolean
   shared: PuzzleRecordsData
   onPlayRecord: (record: OmRecordDTO) => void
   onPlayUserSolution: (record: UserSolutionRecord) => void
@@ -131,21 +125,30 @@ function metricCellText(score: OmScoreDTO | null, key: string): string {
   return v === null ? '–' : formatScoreNumber(v)
 }
 
-function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTableProps) {
-  const [mode, setMode] = useState<TableMode>(() => (loadSetting('om-table:mode', 'v') === 'inf' ? 'inf' : 'v'))
-  const [chains, setChains] = useState<ChainMap>(loadChainMap)
-  const [flags, setFlags] = useState<Flags>(loadFlags)
+function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }: RecordsTableProps) {
+  const prefix = ollb ? 'ollb-table:' : 'om-table:'
+  const defaults = ollb ? OLLB_CHAINS : MODE_CHAINS
+  const flagOrder = ollb ? OLLB_FLAGS : FLAG_ORDER
+  const flagColors = ollb ? OLLB_CLASS_COLOR : CLASS_COLOR
+  const [mode, setMode] = useState<TableMode>(() => !ollb && loadSetting(prefix + 'mode', 'v') === 'inf' ? 'inf' : 'v')
+  const chainKey = ollb ? (shared.puzzleType === 'PRODUCTION' ? 'production' : 'normal') : mode
+  const [chains, setChains] = useState(() => loadChainMap(prefix, defaults))
+  const [flags, setFlags] = useState<Flags>(() => {
+    const saved = parseFlags(loadSetting(prefix + 'flags', ''))
+    return ollb ? { o: null, t: saved.t, l: null } : saved
+  })
   // Written directly in onDragStart so dropOn sees the key even when the
   // drop arrives in the same tick (before a re-render could propagate it).
   const dragKeyRef = useRef<string | null>(null)
   const [dragOverKey, setDragOverKey] = useState<string | null>(null)
-  const customState = useCustomCategories()
+  const customState = useCustomCategories(!ollb)
   // Non-null while the custom category manager popover is open; carries the
   // fixed-position anchor computed from the gear button's rect.
   const [managerPos, setManagerPos] = useState<{ top: number; right: number } | null>(null)
   const gearRef = useRef<HTMLButtonElement | null>(null)
 
-  const chain = chains[mode]
+  const chain = chains[chainKey]
+  const metrics = defaults[chainKey]
 
   // @∞ requires sustained steady-state production, not the stricter Looping
   // condition. A non-Looping score with a rate still belongs here.
@@ -154,14 +157,14 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
   // Metrics with no value anywhere on this puzzle's leaderboard are hidden.
   const availableKeys = useMemo(() => {
     const keys = new Set<string>()
-    for (const key of MODE_CHAINS[mode]) {
+    for (const key of metrics) {
       if (shared.records.some((r) =>
         r.score !== null && (!steadyStateOnly || r.score.rate != null) && getMetricValue(r.score, key) !== null)) {
         keys.add(key)
       }
     }
     return keys
-  }, [shared.records, mode, steadyStateOnly])
+  }, [shared.records, metrics, steadyStateOnly])
 
   const visibleChain = useMemo(() => chain.filter((k) => availableKeys.has(k)), [chain, availableKeys])
 
@@ -291,17 +294,17 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
   }, [])
 
   const columns = useMemo<ColumnDef<TableRow>[]>(() => [
-    ...MODE_CHAINS[mode].map((key) => ({
+    ...metrics.map((key) => ({
       id: key,
       accessorFn: (row: TableRow) => (row.score ? getMetricValue(row.score, key) : null),
       sortingFn: metricSortingFn,
     })),
-    ...FLAG_ORDER.map((flag) => ({
+    ...flagOrder.map((flag) => ({
       id: flag,
       accessorFn: (row: TableRow) => row.score?.[flag],
       sortingFn: makeFlagSortingFn(flag),
     })),
-  ], [mode, metricSortingFn, makeFlagSortingFn])
+  ], [metrics, flagOrder, metricSortingFn, makeFlagSortingFn])
 
   // O, T and L, when active, are a fixed prefix in that order ahead of the
   // metric chain. Metrics are always ascending (best first); priority is
@@ -323,24 +326,24 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
 
   const switchMode = (m: TableMode) => {
     setMode(m)
-    saveSetting('om-table:mode', m)
+    saveSetting(prefix + 'mode', m)
   }
 
   useEffect(() => {
-    try { localStorage.setItem('om-table:chain', JSON.stringify(chains)) } catch { }
-  }, [chains])
+    saveSetting(prefix + 'chain', JSON.stringify(chains))
+  }, [chains, prefix])
 
   const dropOn = (target: string) => {
     const key = dragKeyRef.current
     if (!key || key === target) return
     setChains((c) => {
-      const arr = [...c[mode]]
+      const arr = [...c[chainKey]]
       const from = arr.indexOf(key)
       const to = arr.indexOf(target)
       if (from === -1 || to === -1) return c
       arr.splice(from, 1)
       arr.splice(to, 0, key)
-      return { ...c, [mode]: arr }
+      return { ...c, [chainKey]: arr }
     })
   }
 
@@ -348,7 +351,7 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
     setFlags((f) => {
       const key = FLAG_STATE_KEYS[flag]
       const updated = { ...f, [key]: nextFlagState(flag, f[key]) }
-      try { localStorage.setItem('om-table:flags', JSON.stringify(updated)) } catch { }
+      saveSetting(prefix + 'flags', JSON.stringify(updated))
       return updated
     })
   }
@@ -377,7 +380,7 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
   const { tableRef, longestNameWidth } = useRecordsNameWidth(
     userNames, !shared.loading && !shared.error && shared.recordsReady,
   )
-  const { minTableWidth, rankWidth } = getRecordsTableLayout(visibleChain.length, longestNameWidth)
+  const { minTableWidth, rankWidth } = getRecordsTableLayout(visibleChain.length, longestNameWidth, flagOrder.length)
 
   const sortTitle = sortParts.length > 0
     ? `Sorted by ${sortParts.join(', then ')} — metrics ascend (best first). Drag a metric header to reorder the chain.`
@@ -401,17 +404,21 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
   let leaderboardRank = 0
 
   return (
-    <div className="records-table">
+    <div className={ollb ? 'records-table records-table--ollb' : 'records-table'}>
       <div className="records-table-toolbar">
-        <SegmentedControl
-          size="sm"
-          label="Table metric mode"
-          value={mode}
-          onChange={(next) => switchMode(next as TableMode)}
-        >
-          <SegmentedControlItem value="v" label="@V" />
-          <SegmentedControlItem value="inf" label="@∞" />
-        </SegmentedControl>
+        {ollb ? (
+          <Text type="label" size="sm" className="records-table-victory">@V</Text>
+        ) : (
+          <SegmentedControl
+            size="sm"
+            label="Table metric mode"
+            value={mode}
+            onChange={(next) => switchMode(next as TableMode)}
+          >
+            <SegmentedControlItem value="v" label="@V" />
+            <SegmentedControlItem value="inf" label="@∞" />
+          </SegmentedControl>
+        )}
         <span className="records-table-sort" title={sortTitle}>
           {sortParts.length > 0 ? `Sorted by ${sortParts.join(' → ')}` : 'No sort keys'}
         </span>
@@ -460,7 +467,7 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
                     </th>
                   )
                 })}
-                {FLAG_ORDER.map((flag) => {
+                {flagOrder.map((flag) => {
                   const state = flags[FLAG_STATE_KEYS[flag]]
                   return (
                     <th
@@ -477,17 +484,19 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
                 <th className="records-table-th records-table-th-cat" title="Solution categories">
                   <span className="records-table-cat-head">
                     <span>Category</span>
-                    <button
-                      ref={gearRef}
-                      type="button"
-                      data-cat-toggle
-                      className={`records-table-cat-gear${managerPos !== null ? ' is-open' : ''}`}
-                      title="Custom categories"
-                      aria-label="Custom categories"
-                      onClick={toggleManager}
-                    >
-                      <Settings2 size={13} aria-hidden="true" />
-                    </button>
+                    {!ollb && (
+                      <button
+                        ref={gearRef}
+                        type="button"
+                        data-cat-toggle
+                        className={`records-table-cat-gear${managerPos !== null ? ' is-open' : ''}`}
+                        title="Custom categories"
+                        aria-label="Custom categories"
+                        onClick={toggleManager}
+                      >
+                        <Settings2 size={13} aria-hidden="true" />
+                      </button>
+                    )}
                   </span>
                 </th>
               </tr>
@@ -548,14 +557,14 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
                         {metricCellText(row.original.score, key)}
                       </td>
                     ))}
-                    {FLAG_ORDER.map((flag) => (
+                    {flagOrder.map((flag) => (
                       <td key={flag} className={`records-table-td records-table-td-flag records-table-flag-${flag}`}>
                         {row.original.score?.[flag] == null ? (
                           <span title={flag === 'looping' ? 'Looping unknown (legacy score or unfinished steady-state analysis)' : `${FLAG_LABELS[flag]} unavailable`}>–</span>
                         ) : row.original.score[flag] && (
                           <span
                             className="records-table-flag-dot"
-                            style={{ background: FLAG_COLORS[flag] }}
+                            style={{ background: flagColors[flag] }}
                             title={FLAG_LABELS[flag]}
                           />
                         )}
@@ -581,13 +590,13 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
                 )
               })}
               {rows.length === 0 && (
-                <tr><td className="records-table-empty" colSpan={visibleChain.length + FLAG_ORDER.length + 2}>No records</td></tr>
+                <tr><td className="records-table-empty" colSpan={visibleChain.length + flagOrder.length + 2}>No records</td></tr>
               )}
             </tbody>
           </table>
         </div>
       </div>
-      {managerPos !== null && (
+      {!ollb && managerPos !== null && (
         <CategoryManager
           position={managerPos}
           categories={customState.categories}
@@ -602,5 +611,7 @@ function RecordsTable({ shared, onPlayRecord, onPlayUserSolution }: RecordsTable
   )
 }
 
-// 600+ rows: skip reconciliation when App state unrelated to the data changes.
-export default memo(RecordsTable)
+// Never write one board's mounted sort or category state into the other store.
+export default memo(function RecordsTable(props: RecordsTableProps) {
+  return <RecordsGrid key={props.ollb ? 'ollb' : 'om'} {...props} />
+})

@@ -2,11 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { loadSetting, saveSetting } from '../../lib/settings'
 import { controlsPanelReducer, initialControlsPanel, needsControlsOverlay } from './controlsPanel'
 
-const STORAGE_KEY = 'om-chart:controlsCollapsed'
-
-export function useChartControlsPanel(hasUserSummary: boolean) {
+export function useChartControlsPanel(hasUserSummary: boolean, ollb: boolean) {
+  const storageKey = ollb ? 'ollb-chart:controlsCollapsed' : 'om-chart:controlsCollapsed'
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
-  const [state, dispatch] = useReducer(controlsPanelReducer, undefined, () => initialControlsPanel(loadSetting(STORAGE_KEY, 'false')))
+  const [state, dispatch] = useReducer(controlsPanelReducer, undefined, () => initialControlsPanel(loadSetting(storageKey, 'false')))
   const launcherRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLElement>(null)
   const focusRequested = useRef(false)
@@ -23,8 +22,8 @@ export function useChartControlsPanel(hasUserSummary: boolean) {
   }, [container, hasUserSummary])
 
   useEffect(() => {
-    saveSetting(STORAGE_KEY, String(state.desktopCollapsed))
-  }, [state.desktopCollapsed])
+    saveSetting(storageKey, String(state.desktopCollapsed))
+  }, [state.desktopCollapsed, storageKey])
 
   const toggle = useCallback(() => {
     focusRequested.current = true

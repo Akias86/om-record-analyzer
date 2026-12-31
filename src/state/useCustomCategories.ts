@@ -75,14 +75,15 @@ function validateExpression(
   return { ok: true, name }
 }
 
-export function useCustomCategories(): CustomCategoriesState {
-  const [categories, setCategories] = useState<CustomCategoryDef[]>(loadCategories)
+export function useCustomCategories(enabled = true): CustomCategoriesState {
+  const [categories, setCategories] = useState<CustomCategoryDef[]>(enabled ? loadCategories : [])
 
   useEffect(() => {
+    if (!enabled) return
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(categories))
     } catch { /* storage full or unavailable, ignore */ }
-  }, [categories])
+  }, [categories, enabled])
 
   const addCategory = useCallback((expression: string, name?: string): CategorySaveResult => {
     const trimmed = expression.trim()

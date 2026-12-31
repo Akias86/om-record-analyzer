@@ -63,6 +63,19 @@ pnpm dev
 
 打开 Vite 打印的本地开发地址。开发服务器通过 `@cloudflare/vite-plugin` 同时本地运行 Cloudflare Worker,因此 `/api/om/*` 代理开箱即用。
 
+## OLLB 独立榜单
+
+直接访问 `/llm/` 打开 OLLB。原社区榜与验证器的地址保持不变。OLLB 首次沿用原榜的主题偏好，之后单独保存设置，不加载本地解法。
+
+- 在侧栏按合集、章节和关卡浏览，也可通过关卡名或编号搜索。窄屏下点击 Puzzles 展开。Records 沿用原榜的拖动列头排序和 T 列优先级，只显示 OLLB 提供的首次完成成绩。
+- 全榜概览一次请求 `GET /champions`。普通关、聚合物关显示 GC、GA、CG、CA、AG、AC、Sum 七列，成绩顺序为 G/C/A。生产关显示 GC、CG、IG、IC、Sum 五列，成绩顺序为 G/C/I。
+- 点击关卡名进入单关页，例如 `/llm/#/puzzle/P007`。Records 和 Pareto Chart 共用该关的当前前沿，包括没有获得类别冠军的解法。图中边界仅反映所选的两个坐标轴。
+- 点击成绩即可回放，复制地址栏中的链接即可分享，例如 `/llm/#/puzzle/P007?record=123`。解法落榜后，页面会通过历史接口核对关卡与记录 ID，仍可播放原件。页面不提供历史列表。
+
+分析器通过 `/api/ollb/` 将只读请求转发到 `OLLB_API`。上线时先发布支持 `/champions` 和关卡分组的 [OLLB 服务](https://github.com/Akias86/om-llm-leaderboard)。
+
+在分析器中运行 `npm run dev`，打开 Vite 输出地址下的 `/llm/`，默认读取线上榜单。配置了 `HTTPS_PROXY` 或 `HTTP_PROXY` 时，Vite 通过 Node 转发到 HTTPS 上游，以便使用代理。要联调本地后端，在 OLLB 仓库运行 `npm run dev`，再在分析器的 `.dev.vars` 中设置 `OLLB_API=http://127.0.0.1:8787` 并重启 Vite。
+
 ## 播放器配置
 
 独立播放器 `om-web-player` 默认从 `https://om-player.pages.dev` 的根路径（`/`）加载。可在 `wrangler.jsonc` 中设置 **Worker 运行时变量** `PLAYER_ORIGIN`。
@@ -70,6 +83,7 @@ pnpm dev
 ```jsonc
 "vars": {
   "LEADERBOARD_API": "https://zlbb.faendir.com",
+  "OLLB_API": "https://ollb.akias.workers.dev",
   "PLAYER_ORIGIN": "https://om-player.pages.dev"
 }
 ```

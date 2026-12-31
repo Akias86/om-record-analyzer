@@ -1,8 +1,8 @@
 import { FLAG_ORDER } from './flags'
 
-export function getRecordsTableLayout(metricCount: number, longestNameWidth = 0) {
-  // Header border-box widths: 100px per metric, 64px per flag, plus O's border.
-  const fixedWidth = metricCount * 100 + FLAG_ORDER.length * 64 + 1
+export function getRecordsTableLayout(metricCount: number, longestNameWidth = 0, flagCount: number = FLAG_ORDER.length) {
+  // Header border-box widths: 100px per metric, 64px per flag, plus the first flag's border.
+  const fixedWidth = metricCount * 100 + flagCount * 64 + 1
   const minRankWidth = 76
   // Name text plus the 12px diamond, 6px gap, and 10px cell padding per side.
   const preferredRankWidth = Math.max(minRankWidth, Math.min(240, Math.ceil(longestNameWidth) + 38))

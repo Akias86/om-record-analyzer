@@ -63,6 +63,19 @@ pnpm dev
 
 Open the local dev server (Vite prints the URL). The dev server also runs the Cloudflare Worker locally via `@cloudflare/vite-plugin`, so `/api/om/*` proxying works out of the box.
 
+## OLLB
+
+Open `/llm/` directly for the Opus Magnum LLM Leaderboard. The community board and validator keep their existing routes. OLLB reads the initial theme preference and saves its own settings separately. It does not load local solutions.
+
+- Browse by collection, chapter and puzzle in the sidebar, or search by name or ID. On narrow screens, open Puzzles. Records uses the same draggable column order and T priority as the community board, with first-victory scores only.
+- The overview requests `GET /champions` once. Normal and polymer puzzles show GC, GA, CG, CA, AG, AC and Sum in G/C/A order. Production shows GC, CG, IG, IC and Sum in G/C/I order.
+- Open a puzzle name for Records and Pareto Chart, for example `/llm/#/puzzle/P007`. The views share one current frontier, including solutions without category wins. The chart boundary is the projection on the selected axes.
+- Click a score to play it. Share the resulting URL, for example `/llm/#/puzzle/P007?record=123`. If a record leaves the frontier, the link retrieves the original by checking the exact puzzle and record ID against history. There is no history browser.
+
+The analyzer forwards read-only requests under `/api/ollb/` to `OLLB_API`. Publish the [OLLB API](https://github.com/Akias86/om-llm-leaderboard) with `/champions` and puzzle groups before deploying this app.
+
+Run `npm run dev` in the analyzer and open `/llm/` at the URL printed by Vite. This uses the live leaderboard by default. With `HTTPS_PROXY` or `HTTP_PROXY` set, Vite forwards HTTPS requests to OLLB through Node so they can use the proxy. To test a local backend, start OLLB with `npm run dev` in its own checkout, set `OLLB_API=http://127.0.0.1:8787` in the analyzer’s `.dev.vars`, and restart Vite.
+
 ## Player Configuration
 
 The embedded `om-web-player` uses the root path (`/`) of `https://om-player.pages.dev` by default. Configure the **Worker runtime binding** `PLAYER_ORIGIN` in `wrangler.jsonc`.
@@ -70,6 +83,7 @@ The embedded `om-web-player` uses the root path (`/`) of `https://om-player.page
 ```jsonc
 "vars": {
   "LEADERBOARD_API": "https://zlbb.faendir.com",
+  "OLLB_API": "https://ollb.akias.workers.dev",
   "PLAYER_ORIGIN": "https://om-player.pages.dev"
 }
 ```

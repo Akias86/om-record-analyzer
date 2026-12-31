@@ -7,7 +7,9 @@ interface ShapeProps {
   payload?: unknown
 }
 
-export function makePointShape(radius: number, opacity: number, color: string, onSelectPoint?: (p: ParetoPoint) => void) {
+export function makePointShape(
+  radius: number, opacity: number, color: string, onSelectPoint?: (p: ParetoPoint) => void, outline?: string,
+) {
   return (props: ShapeProps) => {
     const { cx, cy, payload } = props
     if (cx == null || cy == null) return null
@@ -18,8 +20,8 @@ export function makePointShape(radius: number, opacity: number, color: string, o
         r={radius}
         fill={color}
         fillOpacity={opacity}
-        stroke={color}
-        strokeWidth={0.5}
+        stroke={outline ?? color}
+        strokeWidth={outline ? 1.25 : 0.5}
         style={onSelectPoint ? { cursor: 'pointer' } : undefined}
         onClick={
           onSelectPoint && payload

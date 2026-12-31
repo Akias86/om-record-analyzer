@@ -2,8 +2,7 @@ import { usePlotArea } from 'recharts'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Text } from '@astryxdesign/core/Text'
 import {
-  CLASS_COLOR,
-  CLASS_ORDER,
+  type PointClass,
   USER_GREEN,
   USER_RED,
 } from './constants'
@@ -16,10 +15,16 @@ interface LegendItem {
   label: string
 }
 
-function legendItems(hasUserPoints: boolean): LegendItem[] {
-  const items: LegendItem[] = CLASS_ORDER.map((cls) => ({
+interface LegendProps {
+  hasUserPoints: boolean
+  classes: PointClass[]
+  colors: Record<PointClass, string>
+}
+
+function legendItems({ hasUserPoints, classes, colors }: LegendProps): LegendItem[] {
+  const items: LegendItem[] = classes.map((cls) => ({
     key: cls,
-    color: CLASS_COLOR[cls],
+    color: colors[cls],
     opacity: 1,
     shape: 'circle',
     label: cls,
@@ -32,10 +37,10 @@ function legendItems(hasUserPoints: boolean): LegendItem[] {
 }
 
 /** Narrow-screen legend: an HTML row below the plot, so it never covers points. */
-export function ChartLegendRow({ hasUserPoints }: { hasUserPoints: boolean }) {
+export function ChartLegendRow(props: LegendProps) {
   return (
     <HStack gap={2} wrap="nowrap" className="pareto-chart-legend-row">
-      {legendItems(hasUserPoints).map((it) => (
+      {legendItems(props).map((it) => (
         <HStack key={it.key} gap={1} vAlign="center">
           <svg width={10} height={10} viewBox="-6 -6 12 12" aria-hidden="true">
             {it.shape === 'diamond'
@@ -49,14 +54,14 @@ export function ChartLegendRow({ hasUserPoints }: { hasUserPoints: boolean }) {
   )
 }
 
-export function ChartLegend({ hasUserPoints }: { hasUserPoints: boolean }) {
+export function ChartLegend(props: LegendProps) {
   const plotArea = usePlotArea()
   if (!plotArea) return null
-  const items = legendItems(hasUserPoints)
+  const items = legendItems(props)
   const padX = 10
   const padY = 7
   const rowH = 17
-  const boxW = hasUserPoints ? 140 : 100
+  const boxW = props.hasUserPoints ? 140 : 100
   const boxH = padY * 2 + items.length * rowH
   const x = plotArea.x + plotArea.width - boxW - 10
   const y = plotArea.y + 10

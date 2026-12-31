@@ -18,13 +18,14 @@ import { Text } from '@astryxdesign/core/Text'
 import { useMediaQuery } from '@astryxdesign/core/hooks'
 import { ScatterChart as ScatterChartIcon } from 'lucide-react'
 import { supportsScore } from '../lib/manifold'
-import type { ParetoPoint } from './pareto/constants'
+import type { ParetoPoint, PointClass } from './pareto/constants'
 import './ParetoChart.css'
 import {
   MARGIN,
   CLASS_ORDER,
   CLASS_COLOR,
   CLASS_FRONTIER_COLOR,
+  OLLB_CLASS_COLOR,
   FRONTIER_OPACITY,
   FRONTIER_RADIUS,
   NORMAL_OPACITY,
@@ -47,6 +48,7 @@ import type { PuzzleRecordsData } from '../state/usePuzzleRecords'
 import type { OmRecordDTO } from '../types'
 import type { UserSolutionRecord } from '../state/userSolutions'
 
+const OLLB_CLASSES: PointClass[] = ['trackless', 'normal']
 const GreenCardMarker = makeDiamondShape(USER_GREEN)
 const RedCardMarker = makeDiamondShape(USER_RED)
 
@@ -57,11 +59,15 @@ interface ParetoChartProps {
   onPlayUserSolution: (record: UserSolutionRecord) => void
   playbackOpen: boolean
   visible?: boolean
+  ollb?: boolean
 }
 
-function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playbackOpen, visible = true }: ParetoChartProps) {
-  const s = useParetoChartState({ puzzleId, shared })
-  const controls = useChartControlsPanel(s.puzzleUserRecords.length > 0)
+function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playbackOpen, visible = true, ollb = false }: ParetoChartProps) {
+  const classes = ollb ? OLLB_CLASSES : CLASS_ORDER
+  const colors = ollb ? OLLB_CLASS_COLOR : CLASS_COLOR
+  const frontierColors = ollb ? OLLB_CLASS_COLOR : CLASS_FRONTIER_COLOR
+  const s = useParetoChartState({ puzzleId, shared, ollb })
+  const controls = useChartControlsPanel(s.puzzleUserRecords.length > 0, ollb)
   const narrow = useMediaQuery('(max-width: 767px)')
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [selectedPoint, setSelectedPoint] = useState<{ x: number; y: number } | null>(null)
@@ -202,7 +208,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
                   tick={{ fill: 'var(--text)', fontSize: 11 }}
                 />
                 <ParetoOverlay paretoPoints={s.boundaryPoints} />
-                {!narrow && <ChartLegend hasUserPoints={s.userPoints.length > 0} />}
+                {!narrow && <ChartLegend hasUserPoints={s.userPoints.length > 0} classes={classes} colors={colors} />}
                 <ZoomHandler
                   onZoom={s.handleZoom}
                   onResetZoom={s.resetZoom}
@@ -212,10 +218,12 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
                   isZoomed={s.isZoomed}
                 />
                 {s.isZoomed && <ResetZoomButton onReset={s.resetZoom} />}
-                {CLASS_ORDER.flatMap((cls) => {
+                {classes.flatMap((cls) => {
                   const fr = s.frontierByClass[cls]
                   return fr.length > 0
-                    ? [<Scatter key={`f-${cls}`} name={`frontier-${cls}`} data={fr} shape={makePointShape(FRONTIER_RADIUS, FRONTIER_OPACITY, CLASS_FRONTIER_COLOR[cls], handleSelectPoint)} isAnimationActive={false} />]
+                    ? [<Scatter key={`f-${cls}`} name={`frontier-${cls}`} data={fr} isAnimationActive={false}
+                        shape={makePointShape(FRONTIER_RADIUS, FRONTIER_OPACITY, frontierColors[cls], handleSelectPoint,
+                          ollb ? 'var(--card-bg)' : undefined)} />]
                     : []
                 })}
                 {s.userRedPoints.length > 0 && (
@@ -224,10 +232,11 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
                 {s.userGreenPoints.length > 0 && (
                   <Scatter key="user-green" name="user-green" data={s.userGreenPoints} shape={makeDiamondShape(USER_GREEN, handleSelectPoint, hoveredUserIds ?? undefined)} isAnimationActive={false} />
                 )}
-                {CLASS_ORDER.flatMap((cls) => {
+                {classes.flatMap((cls) => {
                   const nf = s.nonFrontierByClass[cls]
                   return nf.length > 0
-                    ? [<Scatter key={`nf-${cls}`} name={`non-frontier-${cls}`} data={nf} shape={makePointShape(NORMAL_RADIUS, NORMAL_OPACITY, CLASS_COLOR[cls], handleSelectPoint)} isAnimationActive={false} />]
+                    ? [<Scatter key={`nf-${cls}`} name={`non-frontier-${cls}`} data={nf} isAnimationActive={false}
+                        shape={makePointShape(NORMAL_RADIUS, ollb ? 0.6 : NORMAL_OPACITY, colors[cls], handleSelectPoint)} />]
                     : []
                 })}
                 <Tooltip
@@ -239,7 +248,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
               </ScatterChart>
             </ResponsiveContainer>
       ) : null,
-    [ready, s, visible, chartKey, narrow, handleSelectPoint, hoveredUserIds, selectedPoint],
+    [ready, s, visible, classes, colors, frontierColors, ollb, chartKey, narrow, handleSelectPoint, hoveredUserIds, selectedPoint],
   )
 
   // Early returns live after every hook: a loading -> ready transition must
@@ -270,12 +279,17 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
     )
   }
 
+  const emptyFrontier = ollb && !shared.records.length
+  const filterHint = ollb
+    ? 'Check the Trackless filter and axis scales in Chart settings.'
+    : 'Try widening boolean filters or switching manifolds in Chart settings.'
+
   return (
     <div
       ref={controls.containerRef}
       className={`pareto-chart-container${controls.open ? ' is-controls-open' : ''}${controls.overlay ? ' is-controls-overlay' : ''}`}
     >
-      <ChartControls state={s} panel={controls} />
+      <ChartControls state={s} panel={controls} ollb={ollb} />
       <div className="pareto-chart-body">
         <div className="pareto-chart-plot">
           {plot ?? (
@@ -283,17 +297,16 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
               <EmptyState
                 isCompact
                 icon={<ScatterChartIcon size={32} strokeWidth={1.6} />}
-                title={ready ? 'No records match current filters' : 'Select X and Y metrics'}
+                title={emptyFrontier ? 'No OLLB records yet' : ready ? 'No records match current filters' : 'Select X and Y metrics'}
                 description={
-                  ready
-                    ? 'Try widening boolean filters or switching manifolds in Chart settings.'
+                  emptyFrontier ? undefined : ready ? filterHint
                     : 'Choose an X axis and a Y axis in the Chart settings panel to plot the Pareto frontier.'
                 }
               />
             </div>
           )}
         </div>
-        {narrow && <ChartLegendRow hasUserPoints={s.userPoints.length > 0} />}
+        {narrow && <ChartLegendRow hasUserPoints={s.userPoints.length > 0} classes={classes} colors={colors} />}
         {s.puzzleUserRecords.length > 0 && (
           narrow ? (
             <Collapsible

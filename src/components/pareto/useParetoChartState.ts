@@ -71,32 +71,40 @@ interface ParetoChartState {
   getLabel: (key: string) => string
 }
 
+const OLLB_METRICS: NumericScoreKey[] = ['cost', 'cycles', 'area', 'instructions', 'sum']
+
 interface ParetoChartStateArgs {
+  ollb: boolean
   puzzleId: string
   shared: PuzzleRecordsData
 }
 
 export function useParetoChartState({
+  ollb,
   puzzleId,
   shared,
 }: ParetoChartStateArgs): ParetoChartState {
   const { records, metrics, loading, error, puzzleType, puzzleUserRecords, userFrontierByManifold } = shared
-  const [xMetric, setXMetric] = useState<NumericScoreKey | ''>(() =>
-    loadSetting('om-chart:xMetric', '') as NumericScoreKey | '')
-  const [yMetric, setYMetric] = useState<NumericScoreKey | ''>(() =>
-    loadSetting('om-chart:yMetric', '') as NumericScoreKey | '')
+  const prefix = ollb ? 'ollb-chart:' : 'om-chart:'
+  const loadAxis = (axis: string, fallback: NumericScoreKey) => {
+    const value = loadSetting(prefix + axis, '') as NumericScoreKey | ''
+    return ollb && (!value || !OLLB_METRICS.includes(value)) ? fallback : value
+  }
+  const [xMetric, setXMetric] = useState(() => loadAxis('xMetric', 'cost'))
+  const [yMetric, setYMetric] = useState(() => loadAxis('yMetric', 'cycles'))
   const [boolFilters, setBoolFilters] = useState<BoolFilter>(() => {
-    try { return parseBoolFilters(localStorage.getItem('om-chart:boolFilters')) }
-    catch { return parseBoolFilters(null) }
+    const filters = parseBoolFilters(loadSetting(prefix + 'boolFilters', ''))
+    if (ollb) filters.overlap = filters.looping = 'any'
+    return filters
   })
   const [xScale, setXScale] = useState<'linear' | 'log'>(() =>
-    loadSetting('om-chart:xScale', 'linear') as 'linear' | 'log')
+    loadSetting(prefix + 'xScale', 'linear') as 'linear' | 'log')
   const [yScale, setYScale] = useState<'linear' | 'log'>(() =>
-    loadSetting('om-chart:yScale', 'linear') as 'linear' | 'log')
+    loadSetting(prefix + 'yScale', 'linear') as 'linear' | 'log')
   const [zoomDomain, setZoomDomain] = useState<ZoomDomain | null>(null)
-  const [manifoldId, setManifoldId] = useState<string>(() => loadSetting('om-chart:manifold', ''))
+  const [manifoldId, setManifoldId] = useState<string>(() => ollb ? '' : loadSetting(prefix + 'manifold', ''))
 
-  const availableManifolds = useMemo(() => (puzzleType ? manifoldsForType(puzzleType) : []), [puzzleType])
+  const availableManifolds = useMemo(() => (puzzleType && !ollb ? manifoldsForType(puzzleType) : []), [puzzleType, ollb])
 
   const anyManifoldGreen = useMemo<Set<string>>(() => {
     const set = new Set<string>()
@@ -115,28 +123,28 @@ export function useParetoChartState({
   useEffect(() => {
     if (manifoldId && puzzleType && !availableManifolds.some((m) => m.id === manifoldId)) {
       setManifoldId('')
-      saveSetting('om-chart:manifold', '')
+      saveSetting(prefix + 'manifold', '')
     }
-  }, [manifoldId, puzzleType, availableManifolds])
+  }, [manifoldId, puzzleType, availableManifolds, prefix])
 
   useEffect(() => {
     if (!manifold) return
     const allowed = new Set<MetricId>(manifold.scoreParts)
     if (xMetric && !allowed.has(xMetric as MetricId)) {
       setXMetric('')
-      saveSetting('om-chart:xMetric', '')
+      saveSetting(prefix + 'xMetric', '')
     }
     if (yMetric && !allowed.has(yMetric as MetricId)) {
       setYMetric('')
-      saveSetting('om-chart:yMetric', '')
+      saveSetting(prefix + 'yMetric', '')
     }
-  }, [manifold, xMetric, yMetric])
+  }, [manifold, xMetric, yMetric, prefix])
 
-  const availableMetrics = useMemo(() => getAvailableAxisMetrics(
+  const availableMetrics = useMemo(() => ollb ? OLLB_METRICS : getAvailableAxisMetrics(
     [...records.map((r) => r.score), ...puzzleUserRecords.map((r) => r.score)],
     manifold,
     puzzleType,
-  ), [records, puzzleUserRecords, manifold, puzzleType])
+  ), [records, puzzleUserRecords, manifold, puzzleType, ollb])
 
   const frontierRecordIndices = useMemo<Set<number> | null>(() => {
     if (!manifold) return null
@@ -211,7 +219,7 @@ export function useParetoChartState({
     return points
   }, [puzzleUserRecords, puzzleType, xMetric, yMetric, xScale, yScale, boolFilters, manifold, userFrontierByManifold, anyManifoldGreen])
 
-  const boundaryPoints = useMemo(() => (manifold ? computeParetoFrontier(allPoints) : []), [allPoints, manifold])
+  const boundaryPoints = useMemo(() => (ollb || manifold ? computeParetoFrontier(allPoints) : []), [allPoints, manifold, ollb])
   const boundaryIdSet = useMemo(() => new Set(boundaryPoints.map((p) => p.id)), [boundaryPoints])
   const paretoPoints = useMemo(() => allPoints.filter((p) => boundaryIdSet.has(p.id)), [allPoints, boundaryIdSet])
   const nonParetoPoints = useMemo(() => allPoints.filter((p) => !boundaryIdSet.has(p.id)), [allPoints, boundaryIdSet])
@@ -285,41 +293,41 @@ export function useParetoChartState({
   const setXMetricFromEvent = useCallback((e: ChangeEvent<HTMLSelectElement>) => {
     const val = e.target.value as NumericScoreKey | ''
     setXMetric(val)
-    saveSetting('om-chart:xMetric', val)
-  }, [])
+    saveSetting(prefix + 'xMetric', val)
+  }, [prefix])
 
   const setYMetricFromEvent = useCallback((e: ChangeEvent<HTMLSelectElement>) => {
     const val = e.target.value as NumericScoreKey | ''
     setYMetric(val)
-    saveSetting('om-chart:yMetric', val)
-  }, [])
+    saveSetting(prefix + 'yMetric', val)
+  }, [prefix])
 
   const setBoolFilter = useCallback((key: string, value: string) => {
     const newFilters = { ...boolFilters, [key]: value as 'any' | 'true' | 'false' }
     setBoolFilters(newFilters)
-    try { localStorage.setItem('om-chart:boolFilters', JSON.stringify(newFilters)) } catch { }
-  }, [boolFilters])
+    saveSetting(prefix + 'boolFilters', JSON.stringify(newFilters))
+  }, [boolFilters, prefix])
 
   const setXScalePersisted = useCallback((v: 'linear' | 'log') => {
     setXScale(v)
-    saveSetting('om-chart:xScale', v)
-  }, [])
+    saveSetting(prefix + 'xScale', v)
+  }, [prefix])
 
   const setYScalePersisted = useCallback((v: 'linear' | 'log') => {
     setYScale(v)
-    saveSetting('om-chart:yScale', v)
-  }, [])
+    saveSetting(prefix + 'yScale', v)
+  }, [prefix])
 
   const setManifoldIdFromEvent = useCallback((e: ChangeEvent<HTMLSelectElement>) => {
     const val = e.target.value
     setManifoldId(val)
-    saveSetting('om-chart:manifold', val)
-  }, [])
+    saveSetting(prefix + 'manifold', val)
+  }, [prefix])
 
   const selectManifold = useCallback((id: string) => {
     setManifoldId(id)
-    saveSetting('om-chart:manifold', id)
-  }, [])
+    saveSetting(prefix + 'manifold', id)
+  }, [prefix])
 
   const metricLabels = useMemo(() => {
     const map = new Map<string, string>()

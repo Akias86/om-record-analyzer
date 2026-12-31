@@ -9,11 +9,12 @@ import type { useParetoChartState } from './useParetoChartState'
 import type { useChartControlsPanel } from './useChartControlsPanel'
 
 interface ChartControlsProps {
+  ollb: boolean
   state: ReturnType<typeof useParetoChartState>
   panel: ReturnType<typeof useChartControlsPanel>
 }
 
-export function ChartControls({ state: s, panel }: ChartControlsProps) {
+export function ChartControls({ state: s, panel, ollb }: ChartControlsProps) {
   const id = useId()
   const panelId = `${id}-settings`
   const ready = s.xMetric !== '' && s.yMetric !== ''
@@ -71,21 +72,25 @@ export function ChartControls({ state: s, panel }: ChartControlsProps) {
             />
           </header>
           <div className="pareto-chart-controls-content">
-            <section className="pareto-chart-control-section" aria-labelledby={`${id}-manifold`}>
-              <h3 id={`${id}-manifold`}>Manifold</h3>
-              <select
-                aria-labelledby={`${id}-manifold`}
-                value={s.manifoldId}
-                onChange={s.setManifoldIdFromEvent}
-                className="pareto-chart-select"
-              >
-                <option value="">All (no frontier)</option>
-                {s.availableManifolds.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-            </section>
-            <Divider />
+            {!ollb && (
+              <>
+                <section className="pareto-chart-control-section" aria-labelledby={`${id}-manifold`}>
+                  <h3 id={`${id}-manifold`}>Manifold</h3>
+                  <select
+                    aria-labelledby={`${id}-manifold`}
+                    value={s.manifoldId}
+                    onChange={s.setManifoldIdFromEvent}
+                    className="pareto-chart-select"
+                  >
+                    <option value="">All (no frontier)</option>
+                    {s.availableManifolds.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </section>
+                <Divider />
+              </>
+            )}
             <section className="pareto-chart-control-section" aria-labelledby={`${id}-axes`}>
               <h3 id={`${id}-axes`}>Axes</h3>
               {axes.map((axis) => (
@@ -108,7 +113,7 @@ export function ChartControls({ state: s, panel }: ChartControlsProps) {
                     onChange={axis.onMetric}
                     className="pareto-chart-select"
                   >
-                    <option value="">Select metric…</option>
+                    {!ollb && <option value="">Select metric…</option>}
                     {s.metricOptions.map(({ key, label }) => (
                       <option key={key} value={key}>{label}</option>
                     ))}
@@ -119,7 +124,7 @@ export function ChartControls({ state: s, panel }: ChartControlsProps) {
             <Divider />
             <section className="pareto-chart-control-section" aria-labelledby={`${id}-filters`}>
               <h3 id={`${id}-filters`}>Filters</h3>
-              {BOOL_SCORE_KEYS.map((key) => (
+              {(ollb ? ['trackless'] as const : BOOL_SCORE_KEYS).map((key) => (
                 <div key={key} className="pareto-chart-filter-control" role="group" aria-labelledby={`${id}-${key}`}>
                   <span id={`${id}-${key}`} className="pareto-chart-filter-label">{s.getLabel(key)}</span>
                   <div className="pareto-chart-segmented pareto-chart-filter-options">
@@ -143,14 +148,16 @@ export function ChartControls({ state: s, panel }: ChartControlsProps) {
             {ready ? (
               <>
                 <span className="pareto-chart-record-count">
-                  <strong>{s.allPoints.length}</strong> records
+                  <strong>{s.allPoints.length}</strong> {ollb && s.allPoints.length === 1 ? 'record' : 'records'}
                 </span>
                 <Text type="supporting" size="xsm">
-                  {s.manifold ? `On ${s.manifold.label} frontier` : 'No frontier selected'}
+                  {ollb ? 'On OLLB frontier' : s.manifold ? `On ${s.manifold.label} frontier` : 'No frontier selected'}
                 </Text>
-                {s.manifold && (
+                {(ollb || s.manifold) && (
                   <Text type="supporting" size="xsm" hasTabularNumbers>
-                    {s.boundaryPoints.length} on 2D boundary
+                    {ollb
+                      ? `2D boundary · ${s.boundaryPoints.length} ${s.boundaryPoints.length === 1 ? 'point' : 'points'}`
+                      : `${s.boundaryPoints.length} on 2D boundary`}
                   </Text>
                 )}
               </>

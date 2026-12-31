@@ -48,6 +48,7 @@
 	 */
 	"vars": {
 		"LEADERBOARD_API": "https://zlbb.faendir.com",
+		"OLLB_API": "https://ollb.akias.workers.dev",
 		"PLAYER_ORIGIN": "https://om-player.pages.dev"
 	}
 	/**

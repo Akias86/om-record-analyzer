@@ -22,7 +22,7 @@ class FixedSizeObserver {
   disconnect() {}
 }
 
-test('point selection resets when the puzzle changes or the selected coordinate disappears', async t => {
+function chartDom(t) {
   const dom = createDom(t);
   const shim = (key, value) => {
     const orig = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -35,6 +35,11 @@ test('point selection resets when the puzzle changes or the selected coordinate 
   shim('Node', dom.window.Node);
   // happy-dom's Animation.cancel throws on detached Astryx segmented-control tracks.
   t.mock.method(dom.window.Animation.prototype, 'cancel', () => {});
+  return dom;
+}
+
+test('point selection resets when the puzzle changes or the selected coordinate disappears', async t => {
+  const dom = chartDom(t);
   dom.window.localStorage.setItem('om-chart:xMetric', 'cost');
   dom.window.localStorage.setItem('om-chart:yMetric', 'cycles');
   const modal = () => dom.window.document.querySelector('.point-records-list');
@@ -62,4 +67,64 @@ test('point selection resets when the puzzle changes or the selected coordinate 
   assert.equal(modal(), null);
   await dom.render(chart('P008', [rec('d', 60, 40)]));
   assert.equal(modal(), null, 'a stale selection must not resurrect the modal');
+});
+
+test('OLLB plots its full frontier, replays shared points, and keeps settings isolated', async t => {
+  const dom = chartDom(t);
+  const {container, window} = dom;
+  const storage = window.localStorage;
+  const original = {
+    xMetric: 'rate', yMetric: 'height', manifold: 'INFINITY_AREA',
+    boolFilters: '{"looping":"true"}', controlsCollapsed: 'true',
+  };
+  for (const [key, value] of Object.entries(original)) storage.setItem('om-chart:' + key, value);
+  const shared = sharedWith([false, true].map((trackless, index) => ({
+    ...rec(String(index + 1), 40, 77),
+    score: {...score, looping: null, trackless, area: 9 + index},
+    solution: '/api/ollb/records/' + (index + 1) + '/file',
+  })));
+  let played;
+  const render = playbackOpen => dom.render(h(ParetoChart, {
+    ollb: true, puzzleId: 'P007', shared, playbackOpen, onPlayRecord: record => { played = record; },
+  }));
+  await render(false);
+  const axes = [...container.querySelectorAll('select')];
+  assert.deepEqual(axes.map(el => el.value), ['cost', 'cycles']);
+  assert.deepEqual([...axes[0].options].map(el => el.value), ['cost', 'cycles', 'area', 'instructions', 'sum']);
+  assert.doesNotMatch(container.textContent, /manifold|looping|overlap/i);
+  assert.match(container.textContent, /Trackless/);
+  assert.match(container.textContent, /2 records/);
+  assert.ok(container.querySelector('#pareto-plot-clip'));
+  assert.match(container.textContent, /2D boundary · 1 point/);
+  const [normal, trackless] = container.querySelectorAll('.recharts-scatter circle');
+  assert.equal(normal.getAttribute('fill'), 'var(--color-accent)');
+  assert.equal(normal.getAttribute('stroke'), 'var(--card-bg)');
+  assert.equal(trackless.getAttribute('fill'), 'var(--ollb-trackless)');
+  const legend = container.querySelector('.recharts-wrapper rect[rx="6"]').parentElement.querySelectorAll('circle');
+  assert.deepEqual([...legend].map(el => el.getAttribute('fill')),
+    [trackless.getAttribute('fill'), normal.getAttribute('fill')]);
+  const modal = () => window.document.querySelector('.point-records-list');
+  await act(async () => container.querySelector('.recharts-scatter circle').dispatchEvent(new window.MouseEvent('click', {bubbles: true})));
+  await act(async () => modal().querySelectorAll('button')[1].click());
+  assert.equal(played, shared.records[1]);
+  await render(true);
+  assert.equal(modal(), null);
+  await render(false);
+  assert.ok(modal(), 'the record picker returns after playback');
+  await dom.render(null);
+  await render(false);
+  await act(async () => container.querySelectorAll('.pareto-chart-filter-options button')[1].click());
+  assert.equal(container.querySelector('.pareto-chart-record-count').textContent, '1 record');
+  await act(async () => {
+    const x = container.querySelector('select');
+    x.value = 'sum';
+    x.dispatchEvent(new window.Event('change', {bubbles: true}));
+  });
+  await dom.render(null);
+  await render(false);
+  assert.equal(container.querySelector('select').value, 'sum');
+  assert.equal(storage.getItem('ollb-chart:xMetric'), 'sum');
+  assert.equal(JSON.parse(storage.getItem('ollb-chart:boolFilters')).trackless, 'true');
+  assert.equal(storage.getItem('ollb-chart:controlsCollapsed'), 'false');
+  for (const [key, value] of Object.entries(original)) assert.equal(storage.getItem('om-chart:' + key), value);
 });

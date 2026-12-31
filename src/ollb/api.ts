@@ -1,0 +1,168 @@
+import type { CollectionTreeNode } from '../api/om'
+import { formatFullScore } from '../lib/verify/format'
+import type { OmRecordDTO, OmScoreDTO } from '../types'
+
+export interface Puzzle {
+  id: string
+  name: string
+  type: 'normal' | 'polymer' | 'production'
+  polymerType?: 'POLYMER_HEIGHT' | 'POLYMER_WIDTH' | 'POLYMER_SKEW'
+  collection: string
+  group: string
+}
+
+interface Summary {
+  id: number
+  score: { G: number; C: number; A: number; I: number; T: boolean }
+}
+
+interface Entry extends Summary {
+  puzzleId: string
+  active: boolean
+  comment: string | null
+}
+
+interface Ranking {
+  id: string
+  champions: Record<string, number | null>
+}
+
+export interface OverviewPuzzle extends Puzzle {
+  winners: Map<string, Summary>
+}
+
+export interface Row extends OmRecordDTO {
+  categoryIds: string[]
+  id: string
+  score: OmScoreDTO
+  active: boolean
+}
+
+export const columns = (production: boolean) => production
+  ? ['GC', 'CG', 'IG', 'IC', 'Sum']
+  : ['GC', 'GA', 'CG', 'CA', 'AG', 'AC', 'Sum']
+
+export function scoreText({ G, C, A, I }: Summary['score'], production: boolean) {
+  return production ? `${G}g/${C}c/${I}i` : `${G}g/${C}c/${A}a`
+}
+
+export const chapter = (p: Puzzle) => `${p.collection} · ${p.group}`
+export const puzzleType = (p: Puzzle) => p.polymerType ?? p.type.toUpperCase()
+
+export function puzzleTree(puzzles: Puzzle[]): CollectionTreeNode[] {
+  return Array.from(Map.groupBy(puzzles, p => p.collection), ([collection, entries]) => ({
+    id: collection, displayName: collection,
+    groups: Array.from(Map.groupBy(entries, chapter), ([id, group]) => ({
+      id, collectionId: collection, displayName: group[0].group,
+      puzzles: group.map(p => ({ id: p.id, displayName: p.name, type: puzzleType(p) })),
+    })),
+  }))
+}
+
+async function request<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch('/api/ollb' + path, { signal })
+  if (response.status === 504) throw new Error('OLLB request timed out')
+  if (!response.ok) throw new Error(`OLLB request failed (HTTP ${response.status})`)
+  return response.json()
+}
+
+function checkPuzzle(p: Puzzle) {
+  if (!/^P\d{3}b?$/.test(p.id) || !['normal', 'polymer', 'production'].includes(p.type)
+      || (p.polymerType !== undefined && (p.type !== 'polymer'
+        || !['POLYMER_HEIGHT', 'POLYMER_WIDTH', 'POLYMER_SKEW'].includes(p.polymerType)))
+      || ![p.name, p.collection, p.group].every(s => typeof s === 'string' && s.length)) {
+    throw new Error('Invalid OLLB puzzle')
+  }
+}
+
+function checkRecord({ id, score: { G, C, A, I, T } }: Summary) {
+  if (!Number.isSafeInteger(id) || id < 1 || typeof T !== 'boolean'
+      || ![G, C, A, I].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    throw new Error('Invalid OLLB record')
+  }
+}
+
+export async function getPuzzles(signal: AbortSignal) {
+  const { puzzles } = await request<{ puzzles: Puzzle[] }>('/puzzles', signal)
+  puzzles.forEach(checkPuzzle)
+  return puzzles
+}
+
+export async function getChampions(signal: AbortSignal): Promise<OverviewPuzzle[]> {
+  type Ranked = Puzzle & { manifolds: Ranking[]; records: Summary[] }
+  const { puzzles } = await request<{ puzzles: Ranked[] }>('/champions', signal)
+  return puzzles.map(({ manifolds, records, ...p }) => {
+    checkPuzzle(p)
+    records.forEach(checkRecord)
+    const byId = new Map(records.map(r => [r.id, r]))
+    const winners = new Map<string, Summary>()
+    const ranking = manifolds.find(m => m.id === (p.type === 'production' ? '@iV' : '@aV'))
+    if (!ranking) throw new Error('Missing OLLB standings')
+    for (const [category, id] of Object.entries(ranking.champions)) {
+      if (id === null) continue
+      const record = byId.get(id)
+      if (!record) throw new Error('Missing champion record')
+      winners.set(category, record)
+    }
+    return { ...p, winners }
+  })
+}
+
+// The plot and the player consume the analyzer's normal record shape. OLLB
+// verifies first victory only, so no looping or steady-state data is inferred.
+function toRow(p: Puzzle, entry: Entry, categories: string[]): Row {
+  checkRecord(entry)
+  if (entry.puzzleId !== p.id || typeof entry.active !== 'boolean') throw new Error('Invalid OLLB record')
+  const { id, active, score: { G, C, A, I, T }, comment } = entry
+  const score: OmScoreDTO = {
+    cost: G, cycles: C, area: A, instructions: I, trackless: T, overlap: false,
+    height: null, width: null, boundingHex: null, rate: null, looping: null,
+    areaINF: null, heightINF: null, widthINF: null, boundingHexINF: null,
+  }
+  const type = puzzleType(p)
+  const formatted = formatFullScore(score, type)
+  return {
+    id: String(id), active, comment: typeof comment === 'string' ? comment : null,
+    puzzle: {
+      id: p.id, displayName: p.name, type, altIds: [],
+      group: { id: chapter(p), displayName: p.group, collectionId: p.collection },
+    },
+    score,
+    smartFormattedScore: formatted, fullFormattedScore: formatted,
+    categoryIds: categories, smartFormattedCategories: categories.join(' · '),
+    gif: null, solution: `/api/ollb/records/${id}/file`, lastModified: null,
+  }
+}
+
+export async function getFrontier(p: Puzzle, signal: AbortSignal) {
+  type Frontier = { puzzle: string; manifolds: (Ranking & { records: Entry[] })[] }
+  const data = await request<Frontier>(`/puzzles/${p.id}/frontier`, signal)
+  if (data.puzzle !== p.id) throw new Error('Wrong puzzle in OLLB response')
+  const rows = new Map<number, Row>()
+  for (const { records, champions } of data.manifolds) {
+    for (const entry of records) {
+      if (!entry.active) throw new Error('Inactive record in OLLB frontier')
+      if (!rows.has(entry.id)) rows.set(entry.id, toRow(p, entry, []))
+    }
+    for (const [category, id] of Object.entries(champions)) {
+      if (id === null) continue
+      const row = rows.get(id)
+      if (!row) throw new Error('Missing champion record')
+      row.categoryIds.push(category)
+      row.smartFormattedCategories = row.categoryIds.join(' · ')
+    }
+  }
+  return [...rows.values()]
+}
+
+// History is newest first with an exclusive upper bound. A gap is not a match.
+export async function getPastRecord(p: Puzzle, id: number, signal: AbortSignal) {
+  if (!Number.isSafeInteger(id) || id < 1) return null
+  const before = id === Number.MAX_SAFE_INTEGER ? '' : `before=${id + 1}&`
+  const data = await request<{ puzzle: string; records: Entry[] }>(
+    `/puzzles/${p.id}/history?${before}limit=1`, signal,
+  )
+  const entry = data.records[0]
+  if (data.puzzle !== p.id || entry?.puzzleId !== p.id || entry.id !== id) return null
+  return toRow(p, entry, [])
+}

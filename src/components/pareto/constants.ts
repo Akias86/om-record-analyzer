@@ -33,6 +33,12 @@ export const CLASS_FRONTIER_COLOR: Record<PointClass, string> = {
   ...CLASS_COLOR,
 }
 
+export const OLLB_CLASS_COLOR = {
+  ...CLASS_COLOR,
+  normal: 'var(--color-accent)',
+  trackless: 'var(--ollb-trackless)',
+}
+
 export const FRONTIER_RADIUS = 5
 export const NORMAL_RADIUS = 3
 export const FRONTIER_OPACITY = 1

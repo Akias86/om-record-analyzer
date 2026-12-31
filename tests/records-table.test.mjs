@@ -181,3 +181,86 @@ test('bounded name widths follow visible user records and retain complete long-n
   assert.equal(dom.container.querySelector('table').style.minWidth, '1169px');
   assert.equal(dom.container.querySelectorAll('.records-table-user-name').length, 2);
 });
+
+test('OLLB uses the same ranked rows, draggable sort chain and Trackless sort in its own settings', async t => {
+  const {window, container, render} = createDom(t);
+  const settings = new Map();
+  const storage = {
+    getItem: t.mock.fn(key => settings.get(key) ?? null),
+    setItem: t.mock.fn((key, value) => settings.set(key, value)),
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: storage});
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  });
+  const categories = 'CG · GC · CA · AC · GA · AG · IC · IA · IG · TC · TG · TA · TI · Sum · Sum4';
+  const records = [false, true].map((trackless, i) => ({
+    id: String(501 + i),
+    score: {...score, trackless, cost: 30 + i, cycles: 70 - i},
+    smartFormattedCategories: trackless ? categories : '',
+    solution: '/api/ollb/records/' + (501 + i) + '/file',
+  }));
+  const onPlayRecord = t.mock.fn();
+  const table = puzzleType => h(RecordsTable, {
+    ollb: true, onPlayRecord, onPlayUserSolution() {},
+    shared: {...sharedRecords(), puzzleType, records, puzzleUserRecords: []},
+  });
+  const letters = () => [...container.querySelectorAll('.records-table-letter')].map(el => el.textContent).join('');
+  const first = () => container.querySelector('tbody tr');
+  const trackless = () => first().querySelector('.records-table-flag-dot');
+  await render(table('NORMAL'));
+  assert.equal(letters(), 'GCAIT');
+  assert.equal(container.querySelector('table').style.minWidth, '741px');
+  assert.equal(container.querySelectorAll('.records-table-chain-arrow').length, 3);
+  assert.match(container.textContent, /@VSorted by Cost → Cycles → Area → Instructions/);
+  assert.doesNotMatch(container.textContent, /@∞/);
+  assert.equal(container.querySelector('button'), null, 'no mode switch or custom category settings');
+  assert.equal(container.querySelector('.records-table-count').textContent, '2 records');
+  assert.equal(first().querySelector('.records-table-td-rank').textContent, '1');
+  assert.equal(trackless(), null);
+
+  const toggle = () => act(async () => container.querySelector('th.records-table-flag-trackless').click());
+  await toggle();
+  assert.equal(trackless().title, 'Trackless');
+  assert.equal(trackless().style.background, 'var(--ollb-trackless)');
+  assert.equal(first().querySelector('.records-table-td-cat').textContent, categories);
+  await act(async () => first().click());
+  for (const key of ['Enter', ' ']) {
+    await act(async () => first().dispatchEvent(new window.KeyboardEvent('keydown', {key, bubbles: true})));
+  }
+  assert.deepEqual(onPlayRecord.mock.calls.map(call => call.arguments[0].id), ['502', '502', '502']);
+  await toggle();
+  assert.equal(trackless(), null);
+  await toggle();
+
+  const [cost, cycles] = container.querySelectorAll('th[draggable]');
+  const dataTransfer = new window.DataTransfer();
+  await act(async () => {
+    for (const [target, event] of [[cycles, 'dragstart'], [cost, 'drop'], [cycles, 'dragend']]) {
+      const drag = new window.DragEvent(event, {bubbles: true});
+      Object.defineProperty(drag, 'dataTransfer', {value: dataTransfer});
+      target.dispatchEvent(drag);
+    }
+  });
+  assert.equal(dataTransfer.getData('text/plain'), 'cycles');
+  assert.equal(letters(), 'CGAIT');
+  assert.equal(trackless().title, 'Trackless');
+  await render(table('PRODUCTION'));
+  assert.equal(letters(), 'GCIAT');
+  await render(null);
+  await render(table('NORMAL'));
+  assert.equal(letters(), 'CGAIT', 'reload restores the regular puzzle sort order');
+  for (const method of Object.values(storage)) {
+    for (const call of method.mock.calls) assert.match(call.arguments[0], /^ollb-table:/);
+  }
+
+  settings.set('om-table:mode', 'inf');
+  await render(h(RecordsTable, {shared: sharedRecords(), onPlayRecord, onPlayUserSolution() {}}));
+  assert.match(letters(), /^GR/);
+  assert.ok(container.querySelector('[data-cat-toggle]'));
+  assert.equal(settings.get('om-table:mode'), 'inf');
+  await render(table('NORMAL'));
+  assert.equal(letters(), 'CGAIT');
+});

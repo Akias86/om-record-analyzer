@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
-import type { DragEvent } from 'react'
+import type { DragEvent, ReactNode } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
@@ -32,14 +32,12 @@ interface SidebarProps {
   expandGroupId?: string | null
 }
 
-export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollectionId, expandGroupId }: SidebarProps) {
+export default function Sidebar(props: SidebarProps) {
+  const { selectedPuzzleId, onSelectPuzzle } = props
   const [tree, setTree] = useState<CollectionTreeNode[]>([])
-  const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set())
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [frontierExpanded, setFrontierExpanded] = useState(false)
   const [dragOver, setDragOver] = useState(false)
-  const [search, setSearch] = useState('')
   const {
     records,
     uploading,
@@ -87,18 +85,6 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
       .catch(() => setLoading(false))
   }, [])
 
-  useEffect(() => {
-    if (expandCollectionId) {
-      setExpandedCollections((prev) => (prev.has(expandCollectionId) ? prev : new Set(prev).add(expandCollectionId)))
-    }
-  }, [expandCollectionId])
-
-  useEffect(() => {
-    if (expandGroupId) {
-      setExpandedGroups((prev) => (prev.has(expandGroupId) ? prev : new Set(prev).add(expandGroupId)))
-    }
-  }, [expandGroupId])
-
   const prevGreenCountRef = useRef(0)
   useEffect(() => {
     const greenCount = frontierSummary?.greenCount ?? 0
@@ -107,71 +93,6 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
     if (greenCount > 0 && prevGreenCountRef.current === 0) setFrontierExpanded(true)
     prevGreenCountRef.current = greenCount
   }, [frontierSummary])
-
-  const setCollectionOpen = useCallback((collectionId: string, isOpen: boolean) => {
-    setExpandedCollections((prev) => {
-      const next = new Set(prev)
-      if (isOpen) next.add(collectionId)
-      else next.delete(collectionId)
-      return next
-    })
-  }, [])
-
-  const setGroupOpen = useCallback((groupId: string, isOpen: boolean) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev)
-      if (isOpen) next.add(groupId)
-      else next.delete(groupId)
-      return next
-    })
-  }, [])
-
-  const handlePuzzleClick = useCallback(
-    (puzzleId: string) => {
-      onSelectPuzzle(puzzleId === selectedPuzzleId ? null : puzzleId)
-    },
-    [onSelectPuzzle, selectedPuzzleId],
-  )
-
-  const query = search.trim().toLowerCase()
-  const searchResults = useMemo(() => {
-    if (!query) return null
-    const results: Array<{ id: string; displayName: string; type: string; path: string }> = []
-    for (const col of tree) {
-      for (const grp of col.groups) {
-        for (const puz of grp.puzzles) {
-          if (puz.displayName.toLowerCase().includes(query) || puz.id.toLowerCase().includes(query)) {
-            results.push({ id: puz.id, displayName: puz.displayName, type: puz.type, path: `${col.displayName} / ${grp.displayName}` })
-          }
-        }
-      }
-    }
-    return results
-  }, [tree, query])
-
-  const selectionReveal = useRef({ puzzleId: selectedPuzzleId, done: false })
-  useEffect(() => {
-    if (selectionReveal.current.puzzleId !== selectedPuzzleId) {
-      selectionReveal.current = { puzzleId: selectedPuzzleId, done: false }
-    }
-    const reveal = selectionReveal.current
-    if (!selectedPuzzleId || reveal.done) return
-    const row = document.getElementById(`puzzle-${selectedPuzzleId}`)
-    if (!row || row.closest('[inert]')) return
-
-    // Wait for the group to stop clipping the row before scrolling to it.
-    const transitions: Promise<Animation>[] = []
-    for (let group = row.closest('[role="group"]'); group; group = group.parentElement?.closest('[role="group"]') ?? null) {
-      transitions.push(...group.getAnimations().map((animation) => animation.finished))
-    }
-    let active = true
-    void Promise.allSettled(transitions).then(() => {
-      if (!active) return
-      reveal.done = true
-      row.scrollIntoView({ block: 'nearest' })
-    })
-    return () => { active = false }
-  }, [selectedPuzzleId, tree, searchResults, expandedCollections, expandedGroups])
 
   const footerContent = (
     <div
@@ -288,14 +209,108 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
     </div>
   )
 
+  return <PuzzleSidebar {...props} tree={tree} loading={loading} footer={footerContent} />
+}
+
+interface PuzzleSidebarProps extends SidebarProps {
+  tree: CollectionTreeNode[]
+  loading?: boolean
+  footer?: ReactNode
+  ollb?: boolean
+}
+
+export function PuzzleSidebar({
+  tree, loading, footer, ollb, selectedPuzzleId, onSelectPuzzle, expandCollectionId, expandGroupId,
+}: PuzzleSidebarProps) {
+  const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set())
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
+  const [search, setSearch] = useState('')
+
+  useEffect(() => {
+    if (expandCollectionId) {
+      setExpandedCollections((prev) => (prev.has(expandCollectionId) ? prev : new Set(prev).add(expandCollectionId)))
+    }
+  }, [expandCollectionId])
+
+  useEffect(() => {
+    if (expandGroupId) {
+      setExpandedGroups((prev) => (prev.has(expandGroupId) ? prev : new Set(prev).add(expandGroupId)))
+    }
+  }, [expandGroupId])
+
+  const setCollectionOpen = useCallback((collectionId: string, isOpen: boolean) => {
+    setExpandedCollections((prev) => {
+      const next = new Set(prev)
+      if (isOpen) next.add(collectionId)
+      else next.delete(collectionId)
+      return next
+    })
+  }, [])
+
+  const setGroupOpen = useCallback((groupId: string, isOpen: boolean) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev)
+      if (isOpen) next.add(groupId)
+      else next.delete(groupId)
+      return next
+    })
+  }, [])
+
+  const handlePuzzleClick = useCallback(
+    (puzzleId: string) => {
+      onSelectPuzzle(puzzleId === selectedPuzzleId ? null : puzzleId)
+    },
+    [onSelectPuzzle, selectedPuzzleId],
+  )
+
+  const query = search.trim().toLowerCase()
+  const searchResults = useMemo(() => {
+    if (!query) return null
+    const results: Array<{ id: string; displayName: string; type: string; path: string }> = []
+    for (const col of tree) {
+      for (const grp of col.groups) {
+        for (const puz of grp.puzzles) {
+          if (puz.displayName.toLowerCase().includes(query) || puz.id.toLowerCase().includes(query)) {
+            results.push({ id: puz.id, displayName: puz.displayName, type: puz.type, path: `${col.displayName} / ${grp.displayName}` })
+          }
+        }
+      }
+    }
+    return results
+  }, [tree, query])
+
+  const selectionReveal = useRef({ puzzleId: selectedPuzzleId, done: false })
+  useEffect(() => {
+    if (selectionReveal.current.puzzleId !== selectedPuzzleId) {
+      selectionReveal.current = { puzzleId: selectedPuzzleId, done: false }
+    }
+    const reveal = selectionReveal.current
+    if (!selectedPuzzleId || reveal.done) return
+    const row = document.getElementById(`puzzle-${selectedPuzzleId}`)
+    if (!row || row.closest('[inert]')) return
+
+    // Wait for the group to stop clipping the row before scrolling to it.
+    const transitions: Promise<Animation>[] = []
+    for (let group = row.closest('[role="group"]'); group; group = group.parentElement?.closest('[role="group"]') ?? null) {
+      transitions.push(...group.getAnimations().map((animation) => animation.finished))
+    }
+    let active = true
+    void Promise.allSettled(transitions).then(() => {
+      if (!active) return
+      reveal.done = true
+      row.scrollIntoView({ block: 'nearest' })
+    })
+    return () => { active = false }
+  }, [selectedPuzzleId, tree, searchResults, expandedCollections, expandedGroups])
+
   return (
     <SideNav
       aria-label="Puzzle navigation"
-      resizable={{ defaultWidth: 296, minWidth: 244, maxWidth: 420, autoSaveId: 'om-sidebar-width' }}
+      resizable={{ defaultWidth: 296, minWidth: 244, maxWidth: 420, autoSaveId: ollb ? 'ollb-sidebar-width' : 'om-sidebar-width' }}
       header={
         <SideNavHeading
           heading="OM Record Analyzer"
-          subheading="Opus Magnum Leaderboard"
+          subheading={ollb ? 'Opus Magnum LLM Leaderboard' : 'Opus Magnum Leaderboard'}
           icon={
             <span className="sidebar-brand-mark" aria-hidden="true">
               <FlaskConical size={17} />
@@ -319,7 +334,7 @@ export default function Sidebar({ selectedPuzzleId, onSelectPuzzle, expandCollec
           />
         </div>
       }
-      footer={footerContent}
+      footer={footer}
     >
       {loading ? (
         <VStack padding={4} align="center">
