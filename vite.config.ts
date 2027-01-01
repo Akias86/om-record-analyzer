@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { cloudflare, type WorkerConfig } from '@cloudflare/vite-plugin'
 import { unstable_getVarsForDev } from 'wrangler'
-import { readOllb } from './worker/ollb.ts'
+import { proxyOllb } from './worker/ollb.ts'
 
 let worker: WorkerConfig
 
@@ -23,7 +23,17 @@ export default defineConfig({
           server.middlewares.use(async (req, res, next) => {
             if (!req.url?.startsWith('/api/ollb/')) return next()
             try {
-              const reply = await readOllb(new URL(req.url, 'http://localhost'), req.method, origin)
+              const protocol = server.config.server.https ? 'https' : 'http'
+              const url = new URL(req.url, `${protocol}://${req.headers.host}`)
+              const headers = new Headers()
+              for (let i = 0; i < req.rawHeaders.length; i += 2) {
+                headers.append(req.rawHeaders[i], req.rawHeaders[i + 1])
+              }
+              const request = new Request(url, {
+                method: req.method, headers,
+                body: req.method === 'POST' ? req : undefined, duplex: 'half',
+              })
+              const reply = await proxyOllb(url, request, origin)
               const body = Buffer.from(await reply.arrayBuffer())
               res.writeHead(reply.status, Object.fromEntries(reply.headers))
               res.end(body)

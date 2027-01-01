@@ -22,6 +22,12 @@ interface Entry extends Summary {
   comment: string | null
 }
 
+interface HistoryPage {
+  puzzle: string | null
+  records: (Entry & { enteredAt: number })[]
+  nextBefore: number | null
+}
+
 interface Ranking {
   id: string
   champions: Record<string, number | null>
@@ -59,7 +65,7 @@ export function puzzleTree(puzzles: Puzzle[]): CollectionTreeNode[] {
   }))
 }
 
-async function request<T>(path: string, signal: AbortSignal): Promise<T> {
+async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/ollb' + path, { signal })
   if (response.status === 504) throw new Error('OLLB request timed out')
   if (!response.ok) throw new Error(`OLLB request failed (HTTP ${response.status})`)
@@ -89,10 +95,9 @@ export async function getPuzzles(signal: AbortSignal) {
 }
 
 export async function getRecent(puzzles: Puzzle[], signal: AbortSignal, before?: number | null) {
-  type Upload = Entry & { enteredAt: number }
-  const path = before == null ? '/records/recent' : `/records/recent?before=${before}`
-  const { records, nextBefore } = await request<{ records: Upload[]; nextBefore: number | null }>(path, signal)
-  if (nextBefore !== null && (!records.length || nextBefore !== records.at(-1)?.id)) {
+  const path = before == null ? '/records/history' : `/records/history?before=${before}`
+  const { puzzle: filter, records, nextBefore } = await request<HistoryPage>(path, signal)
+  if (filter !== null || (nextBefore !== null && (!records.length || nextBefore !== records.at(-1)?.id))) {
     throw new Error('Invalid recent OLLB cursor')
   }
   const byId = new Map(puzzles.map(p => [p.id, p]))
@@ -100,7 +105,7 @@ export async function getRecent(puzzles: Puzzle[], signal: AbortSignal, before?:
   const rows = records.map(entry => {
     const puzzle = byId.get(entry.puzzleId)
     const time = new Date(entry.enteredAt)
-    if (entry.id >= upper || !puzzle || !entry.active || !Number.isSafeInteger(entry.enteredAt) || !Number.isFinite(time.getTime())) {
+    if (entry.id >= upper || !puzzle || !Number.isSafeInteger(entry.enteredAt) || !Number.isFinite(time.getTime())) {
       throw new Error('Invalid recent OLLB record')
     }
     upper = entry.id
@@ -129,17 +134,21 @@ export async function getChampions(signal: AbortSignal): Promise<OverviewPuzzle[
   })
 }
 
-// The plot and the player consume the analyzer's normal record shape. OLLB
-// verifies first victory only, so no looping or steady-state data is inferred.
+// Keep local and published rows on the same five first-victory metrics.
+export function ollbScore({ cost, cycles, area, instructions, trackless }:
+  Pick<OmScoreDTO, 'cost' | 'cycles' | 'area' | 'instructions' | 'trackless'>): OmScoreDTO {
+  return {
+    cost, cycles, area, instructions, trackless, overlap: false,
+    height: null, width: null, boundingHex: null, rate: null, looping: null,
+    areaINF: null, heightINF: null, widthINF: null, boundingHexINF: null,
+  }
+}
+
 function toRow(p: Puzzle, entry: Entry, categories: string[]): Row {
   checkRecord(entry)
   if (entry.puzzleId !== p.id || typeof entry.active !== 'boolean') throw new Error('Invalid OLLB record')
   const { id, active, score: { G, C, A, I, T }, comment } = entry
-  const score: OmScoreDTO = {
-    cost: G, cycles: C, area: A, instructions: I, trackless: T, overlap: false,
-    height: null, width: null, boundingHex: null, rate: null, looping: null,
-    areaINF: null, heightINF: null, widthINF: null, boundingHexINF: null,
-  }
+  const score = ollbScore({ cost: G, cycles: C, area: A, instructions: I, trackless: T })
   const type = puzzleType(p)
   const formatted = formatFullScore(score, type)
   return {
@@ -155,10 +164,13 @@ function toRow(p: Puzzle, entry: Entry, categories: string[]): Row {
   }
 }
 
-export async function getFrontier(p: Puzzle, signal: AbortSignal) {
+export async function getFrontier(p: Puzzle, signal?: AbortSignal) {
   type Frontier = { puzzle: string; manifolds: (Ranking & { records: Entry[] })[] }
   const data = await request<Frontier>(`/puzzles/${p.id}/frontier`, signal)
   if (data.puzzle !== p.id) throw new Error('Wrong puzzle in OLLB response')
+  if (!data.manifolds.some(m => m.id === (p.type === 'production' ? '@iV' : '@aV'))) {
+    throw new Error('Missing OLLB frontier')
+  }
   const rows = new Map<number, Row>()
   for (const { records, champions } of data.manifolds) {
     for (const entry of records) {
@@ -180,9 +192,7 @@ export async function getFrontier(p: Puzzle, signal: AbortSignal) {
 export async function getPastRecord(p: Puzzle, id: number, signal: AbortSignal) {
   if (!Number.isSafeInteger(id) || id < 1) return null
   const before = id === Number.MAX_SAFE_INTEGER ? '' : `before=${id + 1}&`
-  const data = await request<{ puzzle: string; records: Entry[] }>(
-    `/puzzles/${p.id}/history?${before}limit=1`, signal,
-  )
+  const data = await request<HistoryPage>(`/records/history?puzzle_id=${p.id}&${before}limit=1`, signal)
   const entry = data.records[0]
   if (data.puzzle !== p.id || entry?.puzzleId !== p.id || entry.id !== id) return null
   return toRow(p, entry, [])

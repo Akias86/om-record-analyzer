@@ -1,4 +1,4 @@
-import { readOllb } from './ollb.ts'
+import { proxyOllb } from './ollb.ts'
 
 const CACHE_NAME = 'om-api-v2'
 const RECORDS_TTL_MS = 30 * 60 * 1000 // 30 min for puzzle records
@@ -100,7 +100,7 @@ export default {
       }, { headers: { 'Cache-Control': 'no-store' } })
     }
 
-    if (url.pathname.startsWith('/api/ollb/')) return readOllb(url, request.method, env.OLLB_API)
+    if (url.pathname.startsWith('/api/ollb/')) return proxyOllb(url, request, env.OLLB_API)
     if (!LEADERBOARD_PATH.test(url.pathname)) {
       return new Response(null, { status: 404 })
     }

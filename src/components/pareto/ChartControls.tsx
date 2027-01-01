@@ -160,6 +160,11 @@ export function ChartControls({ state: s, panel, ollb }: ChartControlsProps) {
                       : `${s.boundaryPoints.length} on 2D boundary`}
                   </Text>
                 )}
+                {ollb && s.puzzleUserRecords.length > 0 && (
+                  <Text type="supporting" size="xsm" hasTabularNumbers>
+                    Your solutions · {s.userPoints.length} / {s.puzzleUserRecords.length}
+                  </Text>
+                )}
               </>
             ) : (
               <Text type="supporting" size="xsm">

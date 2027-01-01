@@ -2,7 +2,9 @@ import type { OmScoreDTO } from '../types'
 import { normalizeScore } from './scores'
 import { formatFullScore } from './verify/format'
 
-const DATABASE = 'om-user-solution-files'
+const path = globalThis.location?.pathname
+export const isOllbPage = path === '/llm/' || path === '/llm'
+const DATABASE = isOllbPage ? 'ollb-user-solution-files' : 'om-user-solution-files'
 const FILES = 'solutions'
 const RECORDS = 'records'
 const LEGACY_KEY = 'om-user-solutions'
@@ -20,7 +22,19 @@ export interface UserSolutionRecord {
   fullScore: string
 }
 
+export async function sha256(bytes: Uint8Array): Promise<string | null> {
+  const subtle = typeof crypto !== 'undefined' ? crypto.subtle : undefined
+  if (!subtle) return null
+  try {
+    const digest = await subtle.digest('SHA-256', bytes.buffer as ArrayBuffer)
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return null
+  }
+}
+
 export function loadRecords(): UserSolutionRecord[] {
+  if (isOllbPage) return []
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? '[]')
     if (!Array.isArray(parsed)) return []
@@ -82,7 +96,9 @@ async function transaction<T>(stores: string[], mode: IDBTransactionMode, run: (
 export async function readUserSolutions(): Promise<UserSolutionRecord[]> {
   const request = await transaction([RECORDS], 'readonly', (tx) => tx.objectStore(RECORDS).getAll())
   // The upgrade has committed by this point. Never retire the legacy data on a failed open.
-  try { localStorage.removeItem(LEGACY_KEY) } catch { /* legacy storage unavailable */ }
+  if (!isOllbPage) {
+    try { localStorage.removeItem(LEGACY_KEY) } catch { /* legacy storage unavailable */ }
+  }
   return request.result
 }
 

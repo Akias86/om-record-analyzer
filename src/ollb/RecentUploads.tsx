@@ -72,7 +72,7 @@ export function RecentUploads({ menu, puzzles, onPlay }: Props) {
           isIconOnly isDisabled={!before && !data && !error} onClick={refresh} />
       </>} />
       {pages.length ? (
-        <section key="uploads" className="records-table-wrap ollb-recent" aria-label="Latest uploads on the frontier">
+        <section key="uploads" className="records-table-wrap ollb-recent" aria-label="All published uploads">
           <table className="records-table-table">
             <thead>
               <tr>
@@ -96,7 +96,7 @@ export function RecentUploads({ menu, puzzles, onPlay }: Props) {
       ) : (
         <section className="app-lazy-wrap">
           {error ? <EmptyState title="Could not load uploads" description={error} actions={<Button label="Retry" onClick={retry} />} />
-            : data ? <EmptyState title="No uploads on the frontier yet" />
+            : data ? <EmptyState title="No uploads published yet" />
             : <Spinner label="Loading recent uploads..." />}
         </section>
       )}

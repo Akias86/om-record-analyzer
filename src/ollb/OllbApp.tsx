@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react'
 import { Theme } from '@astryxdesign/core/theme'
 import { AppShell } from '@astryxdesign/core/AppShell'
 import { Drawer } from '@astryxdesign/core/Drawer'
@@ -9,12 +9,13 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { VStack } from '@astryxdesign/core/VStack'
 import { useMediaQuery } from '@astryxdesign/core/hooks'
 import { Menu } from 'lucide-react'
-import { PuzzleSidebar } from '../components/Sidebar'
+import { PuzzleSidebar, SolutionUpload } from '../components/Sidebar'
+import { UserSolutionsProvider, type UserSolutionRecord } from '../state/userSolutions'
 import { analyzerTheme } from '../themes'
 import { ThemeModeContext, type ThemeMode } from '../state/themeMode'
 import { loadSetting, saveSetting } from '../lib/settings'
 import { puzzleHash } from '../lib/routes'
-import { chapter, getChampions, getFrontier, getPastRecord, getPuzzles, puzzleTree, type Puzzle, type Row } from './api'
+import { chapter, getChampions, getFrontier, getPastRecord, getPuzzles, puzzleTree, type Puzzle } from './api'
 import { readRoute } from './navigation'
 import { useRequest } from './useRequest'
 import { Overview } from './Overview'
@@ -23,6 +24,8 @@ import Detail from './Detail'
 import './ollb.css'
 
 const GifViewer = lazy(() => import('../components/pareto/GifViewer').then(m => ({ default: m.GifViewer })))
+const SubmissionDialog = lazy(() => import('./SubmissionDialog'))
+type Replay = Omit<ComponentProps<typeof GifViewer>, 'open' | 'onClose' | 'url'>
 
 function currentRoute() {
   return readRoute(location.hash, history.state)
@@ -41,11 +44,17 @@ export default function OllbApp() {
   const narrow = useMediaQuery('(max-width: 47.99rem)')
   const compactMenu = useMediaQuery('(max-width: 25rem)')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [recentVersion, setRecentVersion] = useState(0)
   const selectPuzzle = useCallback((id: string | null) => {
     setMenuOpen(false)
     location.hash = id ? puzzleHash(id) : '#/'
   }, [])
-  const refreshRoute = useCallback(() => setRoute(currentRoute()), [])
+  const [local, setLocal] = useState<UserSolutionRecord | null>(null)
+  const refreshRoute = useCallback(() => {
+    setLocal(null)
+    setRoute(currentRoute())
+  }, [])
   useEffect(() => {
     window.addEventListener('popstate', refreshRoute)
     window.addEventListener('hashchange', refreshRoute)
@@ -64,10 +73,11 @@ export default function OllbApp() {
     refreshRoute()
   }, [view, refreshRoute])
   const close = useCallback(() => {
+    if (local) return setLocal(null)
     if (route.internal) return history.back()
     history.replaceState(null, '', puzzleId ? puzzleHash(puzzleId) : '#/')
     refreshRoute()
-  }, [route.internal, puzzleId, refreshRoute])
+  }, [local, route.internal, puzzleId, refreshRoute])
 
   const champions = useRequest(overview && !invalid ? getChampions : null)
   // The overview already includes the directory. Deep links only need /puzzles.
@@ -86,8 +96,20 @@ export default function OllbApp() {
   const current = frontier.data?.find(row => row.id === String(recordId))
   const loadPast = useCallback((signal: AbortSignal) => getPastRecord(puzzle!, recordId!, signal), [puzzle, recordId])
   const past = useRequest(recordId && puzzle && frontier.data && !current ? loadPast : null)
-  const playing = current ?? past.data
-  const [previous, setPrevious] = useState<Row | null>(null)
+  const record = current ?? past.data
+  const playing = useMemo<Replay | null>(() => {
+    if (local && puzzle?.id === local.puzzleId) return {
+      puzzleId: puzzle.id, puzzleName: puzzle.name, title: `${local.solutionName ?? '(unnamed)'} · ${local.fullScore}`,
+      solutionUrl: null, solutionKey: local.solutionKey, fileName: local.fileName,
+    }
+    if (!record) return null
+    return {
+      puzzleId: record.puzzle.id, puzzleName: record.puzzle.displayName,
+      title: `#${record.id} · ${record.fullFormattedScore}${record.active ? '' : ' · No longer on the frontier'}`,
+      solutionUrl: record.solution, comment: record.comment,
+    }
+  }, [local, puzzle, record])
+  const [previous, setPrevious] = useState<Replay | null>(null)
   useEffect(() => { if (playing) setPrevious(playing) }, [playing])
   const viewer = playing ?? previous
   useEffect(() => {
@@ -100,6 +122,8 @@ export default function OllbApp() {
   const selected = view === 'detail' ? puzzle : undefined
   const sidebar = (
     <PuzzleSidebar ollb tree={tree} loading={!puzzles && !failure && !invalidLink}
+      footer={puzzles && <SolutionUpload selectedPuzzleId={selected?.id ?? null} onSelectPuzzle={selectPuzzle}
+        onSubmitFrontier={() => { setMenuOpen(false); setReviewOpen(true) }} />}
       selectedPuzzleId={selected?.id ?? null} onSelectPuzzle={selectPuzzle}
       expandCollectionId={selected?.collection} expandGroupId={selected && chapter(selected)} />
   )
@@ -113,29 +137,40 @@ export default function OllbApp() {
         setMode(next)
         saveSetting('ollb:themeMode', next)
       } }}>
-        <AppShell height="fill" variant="surface" contentPadding={0} sideNav={narrow ? undefined : sidebar}>
-          {invalidLink || failure ? (
-            <VStack height="100%" align="center" justify="center" gap={3}>
-              <EmptyState title={invalidLink ? 'Invalid OLLB link' : 'Could not load leaderboard'}
-                description={failure?.error} actions={failure && <Button label="Retry" onClick={failure.retry} />} />
-              <Button label="Overview" href="#/" />
-            </VStack>
-          ) : overview && champions.data ? (
-            <Overview menu={menu} puzzles={champions.data} onPlay={play} />
-          ) : view === 'recent' && puzzles ? (
-            <RecentUploads menu={menu} puzzles={puzzles} onPlay={play} />
-          ) : puzzle ? (
-            <Detail menu={menu} puzzle={puzzle} records={frontier.data ?? []} loading={!frontier.data}
-              onPlay={play} playbackOpen={!!playing} />
-          ) : (
-            <VStack height="100%" justify="center" align="center"><Spinner label="Loading leaderboard..." /></VStack>
+        <UserSolutionsProvider ollb={puzzles}>
+          <AppShell height="fill" variant="surface" contentPadding={0} sideNav={narrow ? undefined : sidebar}>
+            {invalidLink || failure ? (
+              <VStack height="100%" align="center" justify="center" gap={3}>
+                <EmptyState title={invalidLink ? 'Invalid OLLB link' : 'Could not load leaderboard'}
+                  description={failure?.error} actions={failure && <Button label="Retry" onClick={failure.retry} />} />
+                <Button label="Overview" href="#/" />
+              </VStack>
+            ) : overview && champions.data ? (
+              <Overview menu={menu} puzzles={champions.data} onPlay={play} />
+            ) : view === 'recent' && puzzles ? (
+              <RecentUploads key={recentVersion} menu={menu} puzzles={puzzles} onPlay={play} />
+            ) : puzzle ? (
+              <Detail menu={menu} puzzle={puzzle} records={frontier.data ?? []} loading={!frontier.data}
+                onPlay={play} onPlayUserSolution={setLocal} playbackOpen={!!playing} />
+            ) : (
+              <VStack height="100%" justify="center" align="center"><Spinner label="Loading leaderboard..." /></VStack>
+            )}
+          </AppShell>
+          {narrow && (
+            <Drawer label="Puzzles" side="start" width={296} padding={0} isOpen={menuOpen} onOpenChange={setMenuOpen}>
+              {sidebar}
+            </Drawer>
           )}
-        </AppShell>
-        {narrow && (
-          <Drawer label="Puzzles" side="start" width={296} padding={0} isOpen={menuOpen} onOpenChange={setMenuOpen}>
-            {sidebar}
-          </Drawer>
-        )}
+          {reviewOpen && puzzles && (
+            <Suspense fallback={<Spinner label="Opening submissions…" />}>
+              <SubmissionDialog puzzles={puzzles} onClose={() => setReviewOpen(false)} onSubmitted={() => {
+                if (overview) champions.retry()
+                else if (view === 'recent') setRecentVersion(n => n + 1)
+                else frontier.retry()
+              }} />
+            </Suspense>
+          )}
+        </UserSolutionsProvider>
         {recordId && !invalidLink && !failure && !playing && (
           <aside className="ollb-notice">
             <Banner status={replayError || past.data === null ? 'error' : 'info'}
@@ -146,9 +181,7 @@ export default function OllbApp() {
         )}
         {viewer && (
           <Suspense fallback={null}>
-            <GifViewer open={!!playing} onClose={close} url={null} solutionUrl={viewer.solution}
-              title={`#${viewer.id} · ${viewer.fullFormattedScore}${viewer.active ? '' : ' · No longer on the frontier'}`}
-              puzzleId={viewer.puzzle.id} puzzleName={viewer.puzzle.displayName} comment={viewer.comment} />
+            <GifViewer open={!!playing} onClose={close} url={null} {...viewer} />
           </Suspense>
         )}
       </ThemeModeContext.Provider>

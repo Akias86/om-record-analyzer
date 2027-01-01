@@ -89,6 +89,23 @@ test('diamond clicks and keyboard activation still play the selected user record
   for (const call of play.mock.calls) assert.equal(call.arguments[0], selected);
 });
 
+test('OLLB shows local scores and replays even when the public frontier is empty', async t => {
+  const {container, render} = createDom(t);
+  const shared = sharedRecords();
+  shared.records = [];
+  shared.puzzleType = 'PRODUCTION';
+  shared.userFrontierByManifold = new Map([['VICTORY_PROD', new Set([shared.puzzleUserRecords[0].id])]]);
+  const play = t.mock.fn();
+  await render(h(RecordsTable, {ollb: true, shared, onPlayUserSolution: play}));
+  assert.equal([...container.querySelectorAll('.records-table-letter')].map(el => el.textContent).join(''), 'GCIAT');
+  assert.equal(container.querySelector('.records-table-count').textContent, '0 records · 2 yours');
+  const rows = [...container.querySelectorAll('.records-table-row-user')];
+  assert.deepEqual(rows.map(row => row.querySelector('.records-table-user-marker path').getAttribute('fill')), [USER_GREEN, USER_RED]);
+  assert.deepEqual(rows.map(row => row.querySelector('.records-table-td-num').textContent), ['40', '41']);
+  await act(async () => rows[0].click());
+  assert.equal(play.mock.calls[0].arguments[0], shared.puzzleUserRecords[0]);
+});
+
 test('leaderboard-only tables preserve the compact rank column and Category allowance', () => {
   assert.deepEqual(getRecordsTableLayout(7), {minTableWidth: 1169, rankWidth: 76});
   assert.deepEqual(getRecordsTableLayout(0), {minTableWidth: 469, rankWidth: 76});

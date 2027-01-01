@@ -65,17 +65,22 @@ Open the local dev server (Vite prints the URL). The dev server also runs the Cl
 
 ## OLLB
 
-Open `/llm/` directly for the Opus Magnum LLM Leaderboard. The community board and validator keep their existing routes. OLLB reads the initial theme preference and saves its own settings separately. It does not load local solutions.
+Open `/llm/` directly for the Opus Magnum LLM Leaderboard. The community board and validator keep their existing routes. OLLB reads the initial theme preference and saves its own settings separately.
 
+- Choose a folder or drop multiple `.solution` files in the sidebar to verify them locally with the community board's `libverify.wasm`. Compare and replay them in Records and Pareto Chart. Each board stores its own local solutions, so clearing OLLB leaves the community board's files intact.
+- Local verification stops at first victory (`@V`). For saves without a recorded score, it checks for repeating states with no products in the first 1,000 cycles. Other saves can still run up to 150,000 cycles. Reimporting a file that reached this limit skips the simulation until the file changes, you clear the local solutions or you reload the page.
+- OLLB excludes solutions with initial overlap and compares G, C, A, I and T against other local solutions and the current puzzle frontier. Green markers are estimates. Importing files does not submit them. The server verifies official submissions independently.
+- Choose **Submit frontier…** in the sidebar to check the latest OLLB standings. Enter one author for the batch and an optional comment for each solution. The final **Submit** button sends only the selected files and their comments. Accepted originals, including embedded names, and comments become public. OLLB stores the author internally.
+- The analyzer sends batches of up to 200 files and 4 MiB each. Check each result. Published and matching scores link to the corresponding replay. If a batch is unconfirmed, further batches stop. Check **Recent uploads** before retrying.
 - Browse by collection, chapter and puzzle in the sidebar, or search by name or ID. On narrow screens, open Puzzles. Records uses the same draggable column order and T priority as the community board, with first-victory scores only.
 - The overview requests `GET /champions` once. Normal and polymer puzzles show GC, GA, CG, CA, AG, AC and Sum in G/C/A order. Production shows GC, CG, IG, IC and Sum in G/C/I order.
-- Open **Recent uploads** (`/llm/#/recent`) from the overview to see active frontier records and comments across all puzzles, newest first, including non-winners. Scroll to the bottom to load the next 50 records. Publication times use your local time zone and the 24-hour format `yyyy/mm/dd hh:mm:ss`. Records in the same batch appear in descending ID order. Select a puzzle for details or a score for a replay. Closing the replay returns to the list. Use Refresh to return to the newest records.
+- Open **Recent uploads** (`/llm/#/recent`) from the overview to see all published records and comments across all puzzles, newest first, including records that have left the frontier. Scroll to the bottom to load the next 50 records. Publication times use your local time zone and the 24-hour format `yyyy/mm/dd hh:mm:ss`. Records in the same batch appear in descending ID order. Select a puzzle for details or a score for a replay. Closing the replay returns to the list. Use Refresh to return to the newest records.
 - Open a puzzle name for Records and Pareto Chart, for example `/llm/#/puzzle/P007`. The views share one current frontier, including solutions without category wins. The chart boundary is the projection on the selected axes.
-- Click a score to play it. Share the resulting URL, for example `/llm/#/puzzle/P007?record=123`. If a record leaves the frontier, the link retrieves the original by checking the exact puzzle and record ID against history. There is no history browser.
+- Click a score to play it. Share the resulting URL, for example `/llm/#/puzzle/P007?record=123`. If a record leaves the frontier, the link retrieves the original by checking the exact puzzle and record ID against history.
 
-The analyzer forwards read-only requests under `/api/ollb/` to `OLLB_API`. Publish the [OLLB API](https://github.com/Akias86/om-llm-leaderboard) with `/records/recent`, `/champions` and puzzle groups before deploying this app.
+The analyzer proxies leaderboard reads and `POST /api/ollb/submissions` to `OLLB_API`. Publish the [OLLB API](https://github.com/Akias86/om-llm-leaderboard) with `/records/history` (optional `puzzle_id`), `/champions` and puzzle groups before deploying this app.
 
-Run `npm run dev` in the analyzer and open `/llm/` at the URL printed by Vite. This uses the live leaderboard by default. With `HTTPS_PROXY` or `HTTP_PROXY` set, Vite forwards HTTPS requests to OLLB through Node so they can use the proxy. To test a local backend, start OLLB with `npm run dev` in its own checkout, set `OLLB_API=http://127.0.0.1:8787` in the analyzer’s `.dev.vars`, and restart Vite.
+Run `npm run dev` in the analyzer and open `/llm/` at the URL printed by Vite. **Development uses the live leaderboard by default, including for submissions.** With `HTTPS_PROXY` or `HTTP_PROXY` set, Vite forwards HTTPS requests to OLLB through Node so they can use the proxy. To test a local backend, start OLLB with `npm run dev` in its own checkout, set `OLLB_API=http://127.0.0.1:8787` in the analyzer’s `.dev.vars`, and restart Vite.
 
 ## Player Configuration
 

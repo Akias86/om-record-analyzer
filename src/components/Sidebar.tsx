@@ -11,7 +11,7 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
-import { FlaskConical, Sparkles, Trash2, Upload } from 'lucide-react'
+import { FlaskConical, Send, Sparkles, Trash2, Upload } from 'lucide-react'
 import { getPuzzleTree } from '../api/om'
 import type { CollectionTreeNode } from '../api/om'
 import { PUZZLE_TYPE_LABELS } from '../types'
@@ -33,9 +33,23 @@ interface SidebarProps {
 }
 
 export default function Sidebar(props: SidebarProps) {
-  const { selectedPuzzleId, onSelectPuzzle } = props
   const [tree, setTree] = useState<CollectionTreeNode[]>([])
   const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    getPuzzleTree()
+      .then((data) => {
+        setTree(data)
+        setLoading(false)
+      })
+      .catch(() => setLoading(false))
+  }, [])
+
+  return <PuzzleSidebar {...props} tree={tree} loading={loading} footer={<SolutionUpload {...props} />} />
+}
+
+export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFrontier }: SidebarProps & {
+  onSubmitFrontier?: () => void
+}) {
   const [frontierExpanded, setFrontierExpanded] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const {
@@ -76,15 +90,6 @@ export default function Sidebar(props: SidebarProps) {
     }
   }, [handleFiles, uploading])
 
-  useEffect(() => {
-    getPuzzleTree()
-      .then((data) => {
-        setTree(data)
-        setLoading(false)
-      })
-      .catch(() => setLoading(false))
-  }, [])
-
   const prevGreenCountRef = useRef(0)
   useEffect(() => {
     const greenCount = frontierSummary?.greenCount ?? 0
@@ -94,7 +99,7 @@ export default function Sidebar(props: SidebarProps) {
     prevGreenCountRef.current = greenCount
   }, [frontierSummary])
 
-  const footerContent = (
+  return (
     <div
       className={`sidebar-upload-panel${uploading ? ' is-disabled' : ''}${dragOver ? ' is-drag-over' : ''}`}
       onDragOver={(e) => {
@@ -126,7 +131,7 @@ export default function Sidebar(props: SidebarProps) {
         isDisabled={uploading}
         label={frontierLoading && progress?.done === progress?.total ? 'Checking frontier'
           : uploading ? `Verifying ${progress?.done ?? 0}/${progress?.total ?? 0}`
-          : ios ? 'Upload .solution files' : 'Upload .solution folder'}
+          : `${onSubmitFrontier ? 'Import' : 'Upload'} .solution ${ios ? 'files' : 'folder'}`}
         onClick={() => { if (!uploading) inputRef.current?.click() }}
       />
       {uploading && progress && progress.total > 0 && (
@@ -163,6 +168,10 @@ export default function Sidebar(props: SidebarProps) {
         <div className="sidebar-warning" role="status">
           {storageWarning}
         </div>
+      )}
+      {onSubmitFrontier && records.length > 0 && !uploading && (
+        <Button label="Submit frontier…" icon={<Send size={14} />} width="100%" size="sm"
+          isDisabled={frontierLoading} onClick={onSubmitFrontier} />
       )}
       {frontierSummary && frontierSummary.greenCount > 0 && (
         <div className="sidebar-frontier-card">
@@ -208,8 +217,6 @@ export default function Sidebar(props: SidebarProps) {
       )}
     </div>
   )
-
-  return <PuzzleSidebar {...props} tree={tree} loading={loading} footer={footerContent} />
 }
 
 interface PuzzleSidebarProps extends SidebarProps {

@@ -173,12 +173,29 @@ function measureBasic(v: VerifierModule, ptr: number): BasicMetrics {
   }
 }
 
+// An unscored save may still win. Probe only the first slice for a repeating
+// board with no deliveries, before a growing chain makes the cycle limit costly.
+function stallsBeforeVictory(v: VerifierModule, ptr: number): boolean {
+  if (v.evaluateInt(ptr, 'parsed cycles') !== 0) return false
+  for (let i = 0; i < SLICE_CYCLES; i++) {
+    v.advance(ptr, 1)
+    if (v.error(ptr)) {
+      v.clearError(ptr) // Let the exact completion run report any pre-win error.
+      return false
+    }
+    if (v.completed(ptr)) return false
+    if (v.converged(ptr)) return v.outputIntervals(ptr).count === 0
+  }
+  return false
+}
+
 export async function runVerification(
   solutionBytes: Uint8Array,
   puzzleBytes: Uint8Array,
   puzzleType: string,
   puzzleId: string,
   onPartial?: PartialListener,
+  victoryOnly = false,
 ): Promise<VerifySolutionResult> {
   const verifier = await loadVerifier()
   const ptr = verifier.create(puzzleBytes, solutionBytes)
@@ -191,6 +208,31 @@ export async function runVerification(
   verifier.setCycleLimit(ptr, CYCLE_LIMIT)
   verifier.setCollisionDetection(ptr, COLLISION_DETECTION)
   if (COLLISION_DETECTION) verifier.setCollisionCheckLimit(ptr, COLLISION_CHECK_LIMIT)
+
+  if (victoryOnly) {
+    try {
+      if (stallsBeforeVictory(verifier, ptr)) {
+        return {
+          puzzleId, puzzleType: puzzleType || null, passed: false, score: null,
+          error: ERROR_STEADY_NO_PRODUCTS, analysis: null,
+        }
+      }
+      // 'cycles' stops at the winning delivery and caches the @V measurements.
+      const cycles = verifier.evaluateInt(ptr, 'cycles')
+      const err = verifier.error(ptr)
+      if (err || cycles < 0) {
+        const error = err ? describeError(err, verifier.errorInfo(ptr)) : ERROR_NOT_COMPLETE
+        return {
+          puzzleId, puzzleType: puzzleType || null, passed: false, score: null, error, analysis: null,
+          limitReached: error.endsWith(ERROR_NOT_COMPLETE),
+        }
+      }
+      const score = computeScore(verifier, ptr, puzzleType || undefined, true)
+      return { puzzleId, puzzleType: puzzleType || null, passed: true, score, error: null, analysis: null }
+    } finally {
+      verifier.destroy(ptr)
+    }
+  }
 
   let lastEmitAt = 0
   let phase: VerifyPartial['phase'] = 'verifying'
@@ -432,6 +474,7 @@ export async function runVerification(
       passed: false,
       score: null,
       error: ERROR_NOT_COMPLETE,
+      limitReached: true,
       analysis,
     }
     destroy()

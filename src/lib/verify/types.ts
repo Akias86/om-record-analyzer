@@ -74,6 +74,8 @@ export interface VerifySolutionResult {
   puzzleId: string | null
   puzzleType: string | null
   passed: boolean
+  /** Failed to complete within the simulation cycle limit. */
+  limitReached?: boolean
   score: VerifiedScore | null
   error: string | null
   analysis: SolutionAnalysis | null

@@ -49,7 +49,7 @@ interface ParetoChartState {
   manifold: Manifold | undefined
 
   puzzleUserRecords: UserSolutionRecord[]
-  userFrontierByManifold: Map<string, Set<string>>
+  greenUserIds: Set<string>
   allPoints: ParetoPoint[]
   boundaryPoints: ParetoPoint[]
   userPoints: ParetoPoint[]
@@ -106,19 +106,20 @@ export function useParetoChartState({
 
   const availableManifolds = useMemo(() => (puzzleType && !ollb ? manifoldsForType(puzzleType) : []), [puzzleType, ollb])
 
-  const anyManifoldGreen = useMemo<Set<string>>(() => {
-    const set = new Set<string>()
-    for (const ids of userFrontierByManifold.values()) {
-      for (const id of ids) set.add(id)
-    }
-    return set
-  }, [userFrontierByManifold])
-
   const manifold = useMemo<Manifold | undefined>(() => {
     if (!manifoldId || !puzzleType) return undefined
     const m = getManifold(manifoldId)
     return m && m.supportedTypes.includes(puzzleType) ? m : undefined
   }, [manifoldId, puzzleType])
+
+  const greenUserIds = useMemo(() => {
+    if (manifold) return userFrontierByManifold.get(manifold.id) ?? new Set<string>()
+    const set = new Set<string>()
+    for (const ids of userFrontierByManifold.values()) {
+      for (const id of ids) set.add(id)
+    }
+    return set
+  }, [manifold, userFrontierByManifold])
 
   useEffect(() => {
     if (manifoldId && puzzleType && !availableManifolds.some((m) => m.id === manifoldId)) {
@@ -196,9 +197,6 @@ export function useParetoChartState({
       const y = getAxisValue(r.score, yMetric, yScale, puzzleType)
       if (x === null || y === null) continue
       if (!matchesScoreFilters(r.score, boolFilters)) continue
-      const green = manifold
-        ? (userFrontierByManifold.get(manifold.id)?.has(r.id) ?? false)
-        : anyManifoldGreen.has(r.id)
       points.push({
         x,
         y,
@@ -213,11 +211,11 @@ export function useParetoChartState({
         canPlay: true,
         name: r.solutionName,
         fullScore: r.fullScore,
-        green,
+        green: greenUserIds.has(r.id),
       })
     }
     return points
-  }, [puzzleUserRecords, puzzleType, xMetric, yMetric, xScale, yScale, boolFilters, manifold, userFrontierByManifold, anyManifoldGreen])
+  }, [puzzleUserRecords, puzzleType, xMetric, yMetric, xScale, yScale, boolFilters, manifold, greenUserIds])
 
   const boundaryPoints = useMemo(() => (ollb || manifold ? computeParetoFrontier(allPoints) : []), [allPoints, manifold, ollb])
   const boundaryIdSet = useMemo(() => new Set(boundaryPoints.map((p) => p.id)), [boundaryPoints])
@@ -363,7 +361,7 @@ export function useParetoChartState({
     metricOptions,
     manifold,
     puzzleUserRecords,
-    userFrontierByManifold,
+    greenUserIds,
     allPoints,
     boundaryPoints,
     userPoints,
@@ -381,5 +379,5 @@ export function useParetoChartState({
     handleZoom,
     resetZoom,
     getLabel,
-  }), [loading, error, manifoldId, setManifoldIdFromEvent, selectManifold, xMetric, setXMetricFromEvent, yMetric, setYMetricFromEvent, xScale, yScale, setXScalePersisted, setYScalePersisted, boolFilters, setBoolFilter, availableManifolds, metricOptions, manifold, puzzleUserRecords, userFrontierByManifold, allPoints, boundaryPoints, userPoints, userGreenPoints, userRedPoints, frontierByClass, nonFrontierByClass, pointMap, defaultDomain, xDomain, yDomain, xTicks, yTicks, isZoomed, handleZoom, resetZoom, getLabel])
+  }), [loading, error, manifoldId, setManifoldIdFromEvent, selectManifold, xMetric, setXMetricFromEvent, yMetric, setYMetricFromEvent, xScale, yScale, setXScalePersisted, setYScalePersisted, boolFilters, setBoolFilter, availableManifolds, metricOptions, manifold, puzzleUserRecords, greenUserIds, allPoints, boundaryPoints, userPoints, userGreenPoints, userRedPoints, frontierByClass, nonFrontierByClass, pointMap, defaultDomain, xDomain, yDomain, xTicks, yTicks, isZoomed, handleZoom, resetZoom, getLabel])
 }

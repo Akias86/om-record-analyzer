@@ -24,7 +24,6 @@ export interface PuzzleRecordsData {
 }
 
 export function usePuzzleRecords(puzzleId: string | null, detailType?: string): PuzzleRecordsData {
-  const { records: userRecords, refreshFrontierForPuzzle } = useUserSolutions()
   const [records, setRecords] = useState<OmRecordDTO[]>([])
   // Which puzzle the `records` state belongs to. Stays `null` until the
   // first successful fetch lands, and is updated together with `records`.
@@ -67,6 +66,16 @@ export function usePuzzleRecords(puzzleId: string | null, detailType?: string): 
   }, [puzzleId])
 
   const recordsReady = recordsPuzzleId !== null && recordsPuzzleId === puzzleId
+  const local = useLocalRecords(puzzleId, records, recordsReady, detailType)
+  return useMemo(() => ({
+    records, recordsReady, loading, error, metrics, ...local,
+  }), [records, recordsReady, loading, error, metrics, local])
+}
+
+export function useLocalRecords(
+  puzzleId: string | null, records: OmRecordDTO[], recordsReady: boolean, detailType?: string, ollb = false,
+) {
+  const { records: userRecords, recordsLoaded, refreshFrontierForPuzzle } = useUserSolutions()
   const puzzleUserRecords = useMemo(
     () => userRecords.filter((r) => r.puzzleId === puzzleId),
     [userRecords, puzzleId],
@@ -77,25 +86,20 @@ export function usePuzzleRecords(puzzleId: string | null, detailType?: string): 
 
   const userFrontierByManifold = useMemo<Map<string, Set<string>>>(() => {
     if (!recordsReady || !puzzleType || puzzleUserRecords.length === 0) return new Map()
-    return computeUserFrontierByManifold(puzzleType, records.flatMap((r) => r.score ? [r.score] : []), puzzleUserRecords)
-  }, [recordsReady, puzzleType, puzzleUserRecords, records])
+    return computeUserFrontierByManifold(puzzleType, records.flatMap((r) => r.score ? [r.score] : []), puzzleUserRecords, ollb)
+  }, [recordsReady, puzzleType, puzzleUserRecords, records, ollb])
 
   useEffect(() => {
-    if (puzzleId && recordsReady && puzzleType) {
+    if (recordsLoaded && puzzleId && recordsReady && puzzleType) {
       refreshFrontierForPuzzle(puzzleId, frontierDetailsForPuzzle(puzzleId, puzzleUserRecords, userFrontierByManifold))
     }
-  }, [puzzleId, recordsReady, puzzleType, puzzleUserRecords, userFrontierByManifold, refreshFrontierForPuzzle])
+  }, [puzzleId, recordsReady, recordsLoaded, puzzleType, puzzleUserRecords, userFrontierByManifold, refreshFrontierForPuzzle])
 
   // Stable identity: consumers (RecordsTable, ParetoChart) are memoized and
   // must not re-render on unrelated App state changes (e.g. player open).
   return useMemo(() => ({
-    records,
-    recordsReady,
-    loading,
-    error,
     puzzleType,
-    metrics,
     puzzleUserRecords,
     userFrontierByManifold,
-  }), [records, recordsReady, loading, error, puzzleType, metrics, puzzleUserRecords, userFrontierByManifold])
+  }), [puzzleType, puzzleUserRecords, userFrontierByManifold])
 }

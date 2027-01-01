@@ -1,5 +1,6 @@
 import type { OmScoreDTO } from '../types'
 import { fetchRecordsWithStatus, getPuzzleMeta } from '../api/om'
+import { getFrontier, type Puzzle } from '../ollb/api'
 import { asOmType, manifoldsForType, supportsScore, partialCompare, type OmType } from './manifold'
 
 interface ScoredUserItem {
@@ -32,8 +33,15 @@ export function computeUserFrontierByManifold(
   puzzleType: OmType,
   leaderboardScores: OmScoreDTO[],
   userItems: ScoredUserItem[],
+  ollb = false,
 ): Map<string, Set<string>> {
-  const manifolds = manifoldsForType(puzzleType)
+  let manifolds = manifoldsForType(puzzleType)
+  if (ollb) {
+    const id = puzzleType === 'PRODUCTION' ? 'VICTORY_PROD' : 'VICTORY_AREA'
+    manifolds = manifolds.filter(m => m.id === id).map(m => ({
+      ...m, scoreParts: ['cost', 'cycles', 'area', 'instructions', 'trackless'],
+    }))
+  }
   const map = new Map<string, Set<string>>()
   if (manifolds.length === 0 || userItems.length === 0) return map
 
@@ -121,6 +129,8 @@ export async function summarizeUserFrontierPuzzles(
   userItems: ScoredUserItem[],
   puzzleIds: Set<string>,
   onProgress?: (info: FrontierProgressInfo) => void,
+  ollb?: Puzzle[],
+  signal?: AbortSignal,
 ): Promise<Map<string, FrontierRecordDetail[]>> {
   const byPuzzle = new Map<string, ScoredUserItem[]>()
   for (const u of userItems) {
@@ -144,16 +154,19 @@ export async function summarizeUserFrontierPuzzles(
   await Promise.all(
     puzzles.map(async ([puzzleId, items]) => {
       try {
-        // Batch-upload path: use the Worker edge cache (30 min TTL) so a
-        // burst of N puzzles reuses entries fetched by this or other users.
-        const { data: lbRecords, cache } = await fetchRecordsWithStatus(puzzleId, { useCache: true })
-        if (cache === 'hit') cacheHits++
+        const puzzle = ollb?.find(p => p.id === puzzleId)
+        if (ollb && !puzzle) return
+        const response = puzzle
+          ? { data: await getFrontier(puzzle, signal), cache: null }
+          : await fetchRecordsWithStatus(puzzleId, { useCache: true })
+        if (response.cache === 'hit') cacheHits++
+        const lbRecords = response.data
         const type = asOmType(lbRecords[0]?.puzzle.type)
-          ?? asOmType((await getPuzzleMeta(puzzleId).catch(() => undefined))?.type)
+          ?? (ollb ? null : asOmType((await getPuzzleMeta(puzzleId).catch(() => undefined))?.type))
           ?? asOmType(items.find((item) => asOmType(item.puzzleType))?.puzzleType)
         if (!type) return
         const scores = lbRecords.flatMap((r) => r.score ? [r.score] : [])
-        const byManifold = computeUserFrontierByManifold(type, scores, items)
+        const byManifold = computeUserFrontierByManifold(type, scores, items, !!ollb)
         result.set(puzzleId, frontierDetailsForPuzzle(puzzleId, items, byManifold))
       } catch {
         // Keep the last known result when the leaderboard is unavailable.

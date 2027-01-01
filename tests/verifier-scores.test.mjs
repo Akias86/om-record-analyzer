@@ -41,6 +41,51 @@ for (const name of ['looping', 'non-looping']) {
   });
 }
 
+test('victory-only verification stops at @V without advancing the steady-state simulation', async t => {
+  const advance = t.mock.method(verifier, 'advance');
+  const evaluate = t.mock.method(verifier, 'evaluate');
+  const looping = t.mock.method(verifier, 'looping');
+  const expected = JSON.parse((await fixture('post-win-collision.json')).toString());
+  const puzzle = await readFile(new URL('../public/puzzles/P296.puzzle', import.meta.url));
+  const result = await runVerification(await fixture('post-win-collision.solution'), puzzle,
+    expected.puzzleType, expected.puzzleId, assert.fail, true);
+  assert.equal(result.passed, true, result.error);
+  assert.deepEqual(result.score, {...expected.score, looping: null});
+  assert.equal(result.analysis, null);
+  assert.equal(advance.mock.callCount(), 0);
+  assert.equal(looping.mock.callCount(), 0);
+  for (const call of evaluate.mock.calls) assert.doesNotMatch(call.arguments[1], /per repetition|steady state/);
+});
+
+test('victory-only verification rejects a collision before the winning delivery', async () => {
+  const puzzle = await readFile(new URL('../public/puzzles/P007.puzzle', import.meta.url));
+  const solution = await fixture('looping.solution');
+  solution[91] = 'p'.charCodeAt(0); // Reverse the first pivot.
+  const result = await runVerification(solution, puzzle, 'NORMAL', 'P007', undefined, true);
+  assert.equal(result.passed, false);
+  assert.equal(result.score, null);
+  assert.match(result.error, /collision during motion.*cycle 20/);
+});
+
+test('unscored saves can win, but a repeating machine with no products skips the long completion run', async t => {
+  const puzzle = await readFile(new URL('../public/puzzles/P007.puzzle', import.meta.url));
+  const saved = await fixture('looping.solution');
+  // Remove the four saved metric pairs from the v7 file.
+  const start = 10 + saved[9];
+  const draft = Buffer.concat([saved.subarray(0, start), Buffer.alloc(4), saved.subarray(start + 36)]);
+  const verify = () => runVerification(draft, puzzle, 'NORMAL', 'P007', undefined, true);
+  const working = await verify();
+  assert.equal(working.score.cycles, 143);
+  assert.equal(working.score.rate, null);
+
+  draft[86 - 32] = 'g'.charCodeAt(0); // Replace the first grab with a release.
+  const measurements = t.mock.method(verifier, 'evaluateInt');
+  const stalled = await verify();
+  assert.equal(stalled.passed, false);
+  assert.match(stalled.error, /without delivering any products/);
+  assert.ok(!measurements.mock.calls.some(call => call.arguments[1] === 'cycles'));
+});
+
 for (const stream of [false, true]) {
   test(`post-win collision preserves victory metrics and L=false with partials=${stream}`, async () => {
     const expected = JSON.parse((await fixture('post-win-collision.json')).toString());

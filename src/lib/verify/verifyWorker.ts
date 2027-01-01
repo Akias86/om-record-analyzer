@@ -1,10 +1,11 @@
 import { loadVerifier } from './verifier'
 import { runVerification } from './run'
 import type { VerifyPartial, VerifySolutionResult } from './types'
+import type { PoolTask } from './workerPool'
 
 type InMessage =
   | { type: 'init'; module?: WebAssembly.Module }
-  | { id: number; puzzleId: string; puzzleType: string; solutionBytes: Uint8Array; puzzleBytes: Uint8Array }
+  | (PoolTask & { id: number })
 
 interface WorkerResponse {
   id: number
@@ -23,7 +24,7 @@ const ctx = self as unknown as {
 
 ctx.onmessage = async (ev: MessageEvent<InMessage>) => {
   const msg = ev.data
-  if ('type' in msg && msg.type === 'init') {
+  if ('type' in msg) {
     try {
       await loadVerifier(msg.module)
     } catch {
@@ -32,13 +33,12 @@ ctx.onmessage = async (ev: MessageEvent<InMessage>) => {
     ctx.postMessage({ type: 'ready' })
     return
   }
-  const t = msg as { id: number; puzzleId: string; puzzleType: string; solutionBytes: Uint8Array; puzzleBytes: Uint8Array }
-  const { id, puzzleId, puzzleType, solutionBytes, puzzleBytes } = t
+  const { id, puzzleId, puzzleType, solutionBytes, puzzleBytes, victoryOnly } = msg
   const postPartial = (partial: VerifyPartial): void => {
     ctx.postMessage({ id, partial })
   }
   try {
-    const result = await runVerification(solutionBytes, puzzleBytes, puzzleType, puzzleId, postPartial)
+    const result = await runVerification(solutionBytes, puzzleBytes, puzzleType, puzzleId, postPartial, victoryOnly)
     ctx.postMessage({ id, result })
   } catch (err) {
     ctx.postMessage({

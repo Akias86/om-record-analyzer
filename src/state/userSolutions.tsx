@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getPuzzleMap } from '../api/om'
+import { ollbScore, puzzleType, type Puzzle } from '../ollb/api'
 import { parseSolutionMeta, formatFullScore, verifyBatch } from '../lib/verify'
 import type { BatchInput, SolutionMeta } from '../lib/verify'
 import { canReuseUserScore, USER_SCORE_VERSION } from '../lib/scores'
 import { genId } from '../lib/genId'
-import { clearUserSolutionFiles, loadRecords, readUserSolutions, saveUserSolution } from '../lib/userSolutionFiles'
+import { clearUserSolutionFiles, isOllbPage, loadRecords, readUserSolutions, saveUserSolution, sha256 } from '../lib/userSolutionFiles'
 import type { UserSolutionRecord } from '../lib/userSolutionFiles'
 import { summarizeUserFrontierPuzzles, mergeFrontierForPuzzle } from '../lib/userFrontier'
 import type { UserFrontierSummary, FrontierProgressInfo, FrontierRecordDetail } from '../lib/userFrontier'
@@ -37,22 +38,12 @@ interface UserSolutionsContextValue {
   refreshFrontierForPuzzle: (puzzleId: string, details: FrontierRecordDetail[]) => void
 }
 
-const FRONTIER_STORAGE_KEY = 'om-user-solutions-frontier:v2'
-const FRONTIER_PUZZLE_PREFIX = 'om-user-solutions-frontier:puzzle:'
+const FRONTIER_PREFIX = isOllbPage ? 'ollb-user-solutions-frontier:' : 'om-user-solutions-frontier:'
+const FRONTIER_STORAGE_KEY = FRONTIER_PREFIX + 'v2'
+const FRONTIER_PUZZLE_PREFIX = FRONTIER_PREFIX + 'puzzle:'
 const SAVE_WARNING = 'Some solutions could not be saved in this browser. Keep this tab open to use them, or re-upload them after reloading.'
 
 const UserSolutionsContext = createContext<UserSolutionsContextValue | null>(null)
-
-async function sha256(bytes: Uint8Array): Promise<string | null> {
-  const subtle = typeof crypto !== 'undefined' ? crypto.subtle : undefined
-  if (!subtle) return null
-  try {
-    const digest = await subtle.digest('SHA-256', bytes.buffer as ArrayBuffer)
-    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
-  } catch {
-    return null
-  }
-}
 
 interface ParsedSolutionFile {
   file: File
@@ -132,7 +123,7 @@ function clearFrontierCache(): void {
   } catch { /* frontier cache unavailable */ }
 }
 
-export function UserSolutionsProvider({ children }: { children: ReactNode }) {
+export function UserSolutionsProvider({ children, ollb }: { children: ReactNode; ollb?: Puzzle[] }) {
   const [records, setRecords] = useState<UserSolutionRecord[]>(() => loadRecords())
   const [recordsLoaded, setRecordsLoaded] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -147,6 +138,7 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
   const runningRef = useRef(false)
   const revision = useRef(0)
   const sessionRecords = useRef(new Map<string, UserSolutionRecord>())
+  const cycleLimitHashes = useRef(new Set<string>())
   const frontierSummaryRef = useRef<UserFrontierSummary | null>(null)
   frontierSummaryRef.current = frontierSummary
 
@@ -235,7 +227,8 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      const puzzleMap = await getPuzzleMap().catch(() => null)
+      const catalog = ollb && new Map(ollb.map(p => [p.id, { id: p.id, type: puzzleType(p) }]))
+      const puzzleMap = catalog ?? await getPuzzleMap().catch(() => null)
       const parsed = await Promise.all(
         all.map(async (file) => {
           const bytes = new Uint8Array(await file.arrayBuffer())
@@ -246,11 +239,15 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
       const pendingInputs: BatchInput[] = []
       const pendingPlans: PendingSolution[] = []
       for (const p of parsed) {
+        if (ollb && p.hash && cycleLimitHashes.current.has(p.hash)) {
+          skippedCount++
+          continue
+        }
         const match = findRecordMatch(baseRecords, p)
         const existing = match === null ? undefined : baseRecords[match]
         const expectedType = (p.meta.puzzleId ? puzzleMap?.get(p.meta.puzzleId)?.type : undefined)
           ?? (existing?.hash === p.hash ? existing?.puzzleType : undefined)
-        if (existing && expectedType && existing.puzzleType === expectedType && canReuseUserScore(existing, p.hash)) {
+        if (existing && expectedType && existing.puzzleType === expectedType && canReuseUserScore(existing, p.hash, !!ollb)) {
           keepSolution(p.file, { ...existing, solutionKey: existing.solutionKey ?? `sha256:${p.hash}` })
           duplicatedCount++
           continue
@@ -260,7 +257,7 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
           ? await sha256(new TextEncoder().encode(JSON.stringify([p.meta.puzzleId, p.file.name.toLowerCase(), p.hash])))
           : null
         pendingPlans.push({ id: existing?.id ?? identity ?? genId(), meta: p.meta, file: p.file, hash: p.hash })
-        pendingInputs.push({ bytes: p.bytes, puzzleId: p.meta.puzzleId })
+        pendingInputs.push({ bytes: p.bytes, puzzleId: p.meta.puzzleId, victoryOnly: !!ollb })
       }
 
       if (pendingInputs.length > 0) {
@@ -293,7 +290,7 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
               setFrontierProgress({ done: 0, total: batch.size, cacheHits: 0 })
               await Promise.all(writes)
               const candidates = await readRecords().catch(() => [...merged.values()])
-              const byPuzzle = await summarizeUserFrontierPuzzles(candidates, batch, setFrontierProgress)
+              const byPuzzle = await summarizeUserFrontierPuzzles(candidates, batch, setFrontierProgress, ollb)
               for (const [pid, details] of byPuzzle) refreshFrontierForPuzzle(pid, details)
             }
           })().finally(() => { judging = undefined })
@@ -310,20 +307,22 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
                 if (left <= 0) pendingByPuzzle.delete(pid)
                 else pendingByPuzzle.set(pid, left)
               }
-              if (!result || !result.passed || !result.score || !result.puzzleId) {
+              if (!result?.passed || !result.score || !result.puzzleId || (ollb && result.score.overlap)) {
+                if (ollb && plan.hash && result?.limitReached) cycleLimitHashes.current.add(plan.hash)
                 skippedCount++
               } else {
+                const score = ollb ? ollbScore(result.score) : result.score
                 keepSolution(plan.file, {
                   id: plan.id,
                   solutionKey: plan.hash ? `sha256:${plan.hash}` : genId(),
                   puzzleId: result.puzzleId,
                   puzzleType: result.puzzleType ?? '',
-                  solutionName: plan.meta.solutionName,
+                  solutionName: plan.meta.solutionName ?? (ollb ? plan.file.name : null),
                   fileName: plan.file.name,
                   hash: plan.hash ?? undefined,
                   scoreVersion: USER_SCORE_VERSION,
-                  score: { ...result.score },
-                  fullScore: formatFullScore(result.score, result.puzzleType ?? undefined),
+                  score,
+                  fullScore: formatFullScore(score, result.puzzleType ?? undefined),
                 })
                 successByPuzzle.set(result.puzzleId, (successByPuzzle.get(result.puzzleId) ?? 0) + 1)
               }
@@ -335,6 +334,8 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
               }
             },
             (done, total) => setProgress({ done, total }),
+            undefined,
+            catalog,
           )
         } finally {
           // Without a summary to build on (first upload / cleared storage),
@@ -368,7 +369,7 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
     setUploading(false)
     setProgress(null)
     runningRef.current = false
-  }, [records, readRecords, refreshFrontierForPuzzle])
+  }, [records, readRecords, refreshFrontierForPuzzle, ollb])
 
   const clear = useCallback(async () => {
     if (runningRef.current) return
@@ -377,6 +378,7 @@ export function UserSolutionsProvider({ children }: { children: ReactNode }) {
     const cleared = await clearUserSolutionFiles()
     const sessionIds = new Set(sessionRecords.current.keys())
     sessionRecords.current.clear()
+    cycleLimitHashes.current.clear()
     if (!cleared) {
       if (sessionIds.size > 0) {
         setRecords(await readUserSolutions().catch(() => records.filter((record) => !sessionIds.has(record.id))))

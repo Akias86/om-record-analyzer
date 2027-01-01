@@ -1,10 +1,11 @@
-import { prefetchPuzzles } from './puzzle'
+import { prefetchPuzzles, type PuzzleCatalog } from './puzzle'
 import { verifyInPool } from './workerPool'
 import type { PartialListener, VerifySolutionResult } from './types'
 
 export interface BatchInput {
   bytes: Uint8Array
   puzzleId: string | null
+  victoryOnly?: boolean
 }
 
 const SKIP_NO_PUZZLE: VerifySolutionResult = {
@@ -21,6 +22,7 @@ export async function verifyBatch(
   onResult?: (index: number, result: VerifySolutionResult) => void,
   onProgress?: (done: number, total: number) => void,
   onPartial?: (index: number, partial: Parameters<NonNullable<PartialListener>>[0]) => void,
+  catalog?: PuzzleCatalog,
 ): Promise<VerifySolutionResult[]> {
   const results: VerifySolutionResult[] = new Array(inputs.length)
   const validIndices: number[] = []
@@ -47,11 +49,11 @@ export async function verifyBatch(
 
   if (validIndices.length === 0) return results
 
-  const { bytes: puzzleBytesMap, types: puzzleTypeMap } = await prefetchPuzzles(validPuzzleIds)
+  const { bytes: puzzleBytesMap, types: puzzleTypeMap } = await prefetchPuzzles(validPuzzleIds, catalog)
 
   await Promise.all(
     validIndices.map(async (i) => {
-      const { bytes: solutionBytes, puzzleId } = inputs[i]
+      const { bytes: solutionBytes, puzzleId, victoryOnly } = inputs[i]
       const pid = puzzleId as string
       const puzzleBytes = puzzleBytesMap.get(pid)
       if (!puzzleBytes) {
@@ -67,7 +69,7 @@ export async function verifyBatch(
       }
       const puzzleType = puzzleTypeMap.get(pid) ?? ''
       const result = await verifyInPool(
-        { puzzleId: pid, puzzleType, solutionBytes, puzzleBytes },
+        { puzzleId: pid, puzzleType, solutionBytes, puzzleBytes, victoryOnly },
         onPartial ? (partial) => onPartial(i, partial) : undefined,
       )
       report(i, result)

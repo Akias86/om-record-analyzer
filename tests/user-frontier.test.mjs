@@ -26,6 +26,18 @@ test('frontier ties drop a globally weaker score regardless of upload order', ()
   assert.equal(computeUserFrontierByManifold('NORMAL', [strong.score], [strong]).get('VICTORY_AREA').size, 0);
 });
 
+test('OLLB compares GCAIT only, including area on production and trackless on ties', () => {
+  const candidate = local('mine', 3, 3);
+  const same = {...candidate.score, height: null, looping: null};
+  for (const [type, id] of [['NORMAL', 'VICTORY_AREA'], ['POLYMER_WIDTH', 'VICTORY_AREA'], ['PRODUCTION', 'VICTORY_PROD']]) {
+    const compare = score => computeUserFrontierByManifold(type, [score], [candidate], true);
+    assert.deepEqual([...compare(same).keys()], [id]);
+    assert.equal(compare(same).get(id).size, 0);
+    assert.ok(compare({...same, trackless: false}).get(id).has('mine'));
+    assert.ok(compare({...same, area: 21}).get(id).has('mine'));
+  }
+});
+
 test('an empty leaderboard uses puzzle metadata and admits the first local score', async () => {
   const previous = globalThis.fetch;
   globalThis.fetch = async url => {

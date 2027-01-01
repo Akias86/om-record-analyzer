@@ -6,9 +6,10 @@ export const USER_SCORE_VERSION = 3
 export function canReuseUserScore(
   record: { hash?: string; scoreVersion?: number; score: Pick<OmScoreDTO, 'looping'> } | undefined,
   hash: string | null,
+  ollb = false,
 ): boolean {
   return !!hash && record?.hash === hash && record.scoreVersion === USER_SCORE_VERSION
-    && typeof record.score.looping === 'boolean'
+    && (ollb || typeof record.score.looping === 'boolean')
 }
 
 type LegacyScore = Omit<OmScoreDTO, InfinityScoreKey | 'looping'> & {

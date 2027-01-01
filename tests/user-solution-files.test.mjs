@@ -6,7 +6,7 @@ const {saveUserSolution, readUserSolutionFile, readUserSolutions, clearUserSolut
 const {loadSolutionBytes} = await importTs(new URL('../src/lib/player/solution.ts', import.meta.url));
 
 // Queue requests in transaction order and publish writes only on completion.
-function fakeIndexedDB() {
+function fakeIndexedDB(expectedName = 'om-user-solution-files') {
   const stores = new Map([['solutions', new Map()]]);
   let version = 1;
   let connection;
@@ -18,7 +18,7 @@ function fakeIndexedDB() {
     values: stores.get('solutions'),
     close() { connection?.onversionchange(); },
     open(name, requestedVersion) {
-      assert.equal(name, 'om-user-solution-files');
+      assert.equal(name, expectedName);
       assert.equal(requestedVersion, 2);
       const request = {};
       connection = {
@@ -97,6 +97,38 @@ const solution = (id, solutionKey = id) => ({
   id, solutionKey, puzzleId: 'P007', puzzleType: 'NORMAL', solutionName: 'save', score: {},
 });
 const saveFile = key => saveUserSolution(solution(key), sample());
+
+test('OLLB never migrates or clears community uploads, even for identical file keys', async t => {
+  const community = fakeIndexedDB();
+  const ollb = fakeIndexedDB('ollb-user-solution-files');
+  const legacy = JSON.stringify([solution('legacy')]);
+  const storage = {getItem: () => legacy, removeItem: t.mock.fn()};
+  for (const key of ['indexedDB', 'location', 'localStorage']) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key]);
+  }
+  globalThis.localStorage = storage;
+  globalThis.indexedDB = {open: (name, version) =>
+    (name === 'om-user-solution-files' ? community : ollb).open(name, version)};
+  const original = await importTs(new URL('../src/lib/userSolutionFiles.ts?community', import.meta.url));
+  globalThis.location = {pathname: '/llm/'};
+  const local = await importTs(new URL('../src/lib/userSolutionFiles.ts?ollb', import.meta.url));
+  assert.deepEqual(local.loadRecords(), []);
+  assert.deepEqual(await local.readUserSolutions(), []);
+  assert.equal(storage.removeItem.mock.callCount(), 0);
+  assert.equal(await original.saveUserSolution(solution('same'), sample()), true);
+  assert.equal(await local.saveUserSolution(solution('same'), new Blob(['abc'])), true);
+  ollb.failWrites = true;
+  assert.equal(await local.saveUserSolution(solution('session'), sample()), false);
+  ollb.failWrites = false;
+  assert.equal(await original.readUserSolutionFile('session'), null);
+  assert.equal(await original.clearUserSolutionFiles(), true);
+  assert.equal((await local.readUserSolutionFile('session')).byteLength, 5);
+  assert.equal((await local.readUserSolutionFile('same')).byteLength, 3);
+  assert.equal(await original.saveUserSolution(solution('same'), sample()), true);
+  assert.equal(await local.clearUserSolutionFiles(), true);
+  assert.equal((await original.readUserSolutionFile('same')).byteLength, 5);
+});
 
 test('the version 1 migration retains existing links and independent writes survive a reopen', async () => {
   globalThis.indexedDB = db;

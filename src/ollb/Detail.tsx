@@ -2,13 +2,12 @@ import { useCallback, useMemo, type ReactNode } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { ArrowLeft } from 'lucide-react'
 import { PuzzleWorkspace } from '../components/PuzzleWorkspace'
-import type { PuzzleRecordsData } from '../state/usePuzzleRecords'
+import { useLocalRecords, type PuzzleRecordsData } from '../state/usePuzzleRecords'
+import type { UserSolutionRecord } from '../state/userSolutions'
 import { usePuzzleView } from '../state/usePuzzleView'
 import type { OmRecordDTO } from '../types'
 import { chapter, puzzleType, type Puzzle, type Row } from './api'
 import { replayHash } from './navigation'
-
-const noUserSolutions = () => {}
 
 interface Props {
   menu?: ReactNode
@@ -16,16 +15,16 @@ interface Props {
   records: Row[]
   loading: boolean
   onPlay: (hash: string) => void
+  onPlayUserSolution: (record: UserSolutionRecord) => void
   playbackOpen: boolean
 }
 
-export default function Detail({ menu, puzzle, records, onPlay, playbackOpen, loading }: Props) {
+export default function Detail({ menu, puzzle, records, onPlay, onPlayUserSolution, playbackOpen, loading }: Props) {
   const tabs = usePuzzleView('ollb:view')
+  const local = useLocalRecords(puzzle.id, records, !loading, puzzleType(puzzle), true)
   const shared = useMemo<PuzzleRecordsData>(() => ({
-    records, puzzleType: puzzle.type === 'production' ? 'PRODUCTION' : puzzle.polymerType ?? 'NORMAL',
-    recordsReady: !loading, loading, error: null,
-    metrics: [], puzzleUserRecords: [], userFrontierByManifold: new Map(),
-  }), [puzzle, records, loading])
+    records, recordsReady: !loading, loading, error: null, metrics: [], ...local,
+  }), [records, loading, local])
   const playRecord = useCallback((row: OmRecordDTO) => {
     if (row.id) onPlay(replayHash(puzzle.id, row.id))
   }, [onPlay, puzzle.id])
@@ -41,7 +40,7 @@ export default function Detail({ menu, puzzle, records, onPlay, playbackOpen, lo
       shared={shared}
       tabs={tabs}
       onPlayRecord={playRecord}
-      onPlayUserSolution={noUserSolutions}
+      onPlayUserSolution={onPlayUserSolution}
       playbackOpen={playbackOpen}
     />
   )

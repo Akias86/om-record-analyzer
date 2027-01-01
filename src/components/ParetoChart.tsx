@@ -127,12 +127,9 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
     <div className="pareto-chart-user-list">
       {s.puzzleUserRecords.map((r) => {
         const greenManifolds = s.availableManifolds.filter(
-          (m) => supportsScore(m, r.score) && (s.userFrontierByManifold.get(m.id)?.has(r.id) ?? false),
+          (m) => supportsScore(m, r.score) && shared.userFrontierByManifold.get(m.id)?.has(r.id),
         )
-        const isGreen = s.manifold
-          ? (s.userFrontierByManifold.get(s.manifold.id)?.has(r.id) ?? false)
-          : greenManifolds.length > 0
-        const CardMarker = isGreen ? GreenCardMarker : RedCardMarker
+        const CardMarker = s.greenUserIds.has(r.id) ? GreenCardMarker : RedCardMarker
         const parts = r.fullScore.split(' ')
         return (
           <div
@@ -279,7 +276,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
     )
   }
 
-  const emptyFrontier = ollb && !shared.records.length
+  const emptyFrontier = ollb && !shared.records.length && !s.puzzleUserRecords.length
   const filterHint = ollb
     ? 'Check the Trackless filter and axis scales in Chart settings.'
     : 'Try widening boolean filters or switching manifolds in Chart settings.'

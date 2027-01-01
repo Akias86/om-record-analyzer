@@ -156,6 +156,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
 
   // Metrics with no value anywhere on this puzzle's leaderboard are hidden.
   const availableKeys = useMemo(() => {
+    if (ollb && shared.puzzleUserRecords.length) return new Set(metrics)
     const keys = new Set<string>()
     for (const key of metrics) {
       if (shared.records.some((r) =>
@@ -164,7 +165,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
       }
     }
     return keys
-  }, [shared.records, metrics, steadyStateOnly])
+  }, [shared.records, shared.puzzleUserRecords.length, metrics, steadyStateOnly, ollb])
 
   const visibleChain = useMemo(() => chain.filter((k) => availableKeys.has(k)), [chain, availableKeys])
 

@@ -1,5 +1,7 @@
 import { getPuzzleMap, getPuzzleMeta } from '../../api/om'
 
+export type PuzzleCatalog = ReadonlyMap<string, { id: string; type: string }>
+
 const puzzleBytesCache = new Map<string, Promise<Uint8Array>>()
 
 async function fetchPuzzleBytes(puzzleId: string): Promise<Uint8Array> {
@@ -16,37 +18,18 @@ async function fetchPuzzleBytes(puzzleId: string): Promise<Uint8Array> {
   return p
 }
 
-async function fetchPuzzleType(puzzleId: string): Promise<string> {
-  try {
-    const meta = await getPuzzleMeta(puzzleId)
-    return meta?.type ?? ''
-  } catch {
-    return ''
-  }
-}
-
-export async function prefetchPuzzles(ids: Iterable<string>): Promise<{
+export async function prefetchPuzzles(ids: Iterable<string>, catalog?: PuzzleCatalog): Promise<{
   bytes: Map<string, Uint8Array>
   types: Map<string, string>
 }> {
   const unique = [...new Set(ids)]
 
-  // Filter to puzzles that exist in the official puzzle list. Solution
-  // files can reference retired/placeholder/community ids whose .puzzle
-  // files are absent (e.g. P001-P006 tutorial levels, w* workshop
-  // puzzles). Without this filter, every upload batch fires a guaranteed
-  // 404 request per such id. The puzzle map is cached after first load
-  // (sidebar triggers it on mount), so this is ~free. If the map can't be
-  // loaded, fall back to per-id fetches so uploads still work.
-  let valid = unique
-  try {
-    const puzzleMap = await getPuzzleMap()
-    if (puzzleMap.size > 0) {
-      valid = unique.filter((id) => puzzleMap.get(id)?.id === id)
-    }
-  } catch {
-    /* map unavailable → don't filter, fall back to per-id 404 */
-  }
+  // A supplied catalog is authoritative even when empty. Only the community
+  // board falls back to per-ID requests if its puzzle list is unavailable.
+  const puzzleMap = catalog ?? await getPuzzleMap().catch(() => null)
+  const valid = puzzleMap && (catalog || puzzleMap.size)
+    ? unique.filter((id) => puzzleMap.get(id)?.id === id)
+    : unique
 
   const bytes = new Map<string, Uint8Array>()
   const types = new Map<string, string>()
@@ -58,7 +41,8 @@ export async function prefetchPuzzles(ids: Iterable<string>): Promise<{
         /* missing puzzle file */
       }
       try {
-        types.set(id, await fetchPuzzleType(id))
+        const meta = catalog ? catalog.get(id) : await getPuzzleMeta(id)
+        types.set(id, meta?.type ?? '')
       } catch {
         types.set(id, '')
       }

@@ -5,6 +5,7 @@ import {createDom} from './helpers/dom.mjs';
 import {importTs} from './helpers/import-ts.mjs';
 
 const {default: ParetoChart} = await importTs(new URL('../src/components/ParetoChart.tsx', import.meta.url));
+const {USER_GREEN, USER_RED} = await importTs(new URL('../src/components/pareto/constants.ts', import.meta.url));
 
 const score = {overlap: false, trackless: false, looping: true, cost: 40, cycles: 77, area: 9, instructions: 13, height: 3, width: 3, boundingHex: 3, rate: 13, areaINF: null, heightINF: null, widthINF: null, boundingHexINF: null};
 const rec = (id, cost, cycles) => ({id, puzzle: {id: 'P007', type: 'NORMAL'}, score: {...score, cost, cycles}, smartFormattedScore: `${cost}g/${cycles}c`, smartFormattedCategories: null, gif: null, solution: null});
@@ -66,6 +67,32 @@ test('point selection resets when the puzzle changes or the selected coordinate 
   assert.equal(modal(), null);
   await dom.render(chart('P008', [rec('d', 60, 40)]));
   assert.equal(modal(), null, 'a stale selection must not resurrect the modal');
+});
+
+test('OLLB uses the same local frontier markers in the plot and solution list, independent of filters', async t => {
+  const {container, render, window} = chartDom(t);
+  const shared = sharedWith([]);
+  shared.puzzleUserRecords = [true, false].map((trackless, i) => ({
+    id: String(i), solutionName: 'Local ' + i, score: {...score, cost: 40 + i, looping: null, trackless},
+    fullScore: (40 + i) + 'g/77c/9a/13i' + (trackless ? '/T' : ''),
+  }));
+  shared.userFrontierByManifold.set('VICTORY_AREA', new Set(['0']));
+  const play = t.mock.fn();
+  await render(h(ParetoChart, {ollb: true, shared, puzzleId: 'P007', onPlayUserSolution: play}));
+  const fills = selector => [...container.querySelectorAll(selector)].map(node => node.getAttribute('fill'));
+  const cards = () => fills('.pareto-chart-user-diamond path');
+  const plot = () => fills('.recharts-scatter path');
+  assert.deepEqual(cards(), [USER_GREEN, USER_RED]);
+  assert.deepEqual(plot().sort(), [USER_GREEN, USER_RED].sort());
+  assert.match(container.textContent, /Yours \(frontier\)/);
+  assert.equal(container.querySelector('.pareto-chart-user-chip'), null);
+  await act(async () => container.querySelectorAll('.pareto-chart-filter-options button')[1].click());
+  assert.deepEqual(cards(), [USER_GREEN, USER_RED]);
+  assert.deepEqual(plot(), [USER_GREEN]);
+  assert.match(container.textContent, /Your solutions · 1 \/ 2/);
+  await act(async () => container.querySelector('.recharts-scatter path').dispatchEvent(new window.MouseEvent('click', {bubbles: true})));
+  await act(async () => container.querySelectorAll('.pareto-chart-user-name')[1].click());
+  assert.deepEqual(play.mock.calls.map(call => call.arguments[0]), shared.puzzleUserRecords);
 });
 
 test('OLLB plots its full frontier, replays shared points, and keeps settings isolated', async t => {

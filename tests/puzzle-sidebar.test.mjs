@@ -4,7 +4,7 @@ import {act, createElement as h} from 'react';
 import {createDom} from './helpers/dom.mjs';
 import {importTs} from './helpers/import-ts.mjs';
 
-const {default: Sidebar, PuzzleSidebar} = await importTs(new URL('../src/components/Sidebar.tsx', import.meta.url));
+const {default: Sidebar, PuzzleSidebar, SolutionUpload} = await importTs(new URL('../src/components/Sidebar.tsx', import.meta.url));
 const {UserSolutionsProvider} = await importTs(new URL('../src/state/userSolutions.tsx', import.meta.url));
 const collection = {id: 'campaign', displayName: 'Campaign'};
 const group = {id: 'chapter1', displayName: 'Chapter I'};
@@ -15,14 +15,17 @@ const puzzles = [
 const tree = [{...collection, groups: [{...group, collectionId: collection.id, puzzles}]}];
 const selected = {selectedPuzzleId: 'P007', expandCollectionId: collection.id, expandGroupId: group.id};
 
-test('OLLB uses the supplied collection, chapter and puzzle tree without community data or uploads', async t => {
+test('OLLB reuses the local upload footer with its supplied puzzle tree and no community requests', async t => {
   const {container, window, render} = createDom(t);
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([]));
   const scroll = t.mock.method(window.HTMLElement.prototype, 'scrollIntoView', () => {});
   const clicks = [];
-  await render(h(PuzzleSidebar, {...selected, tree, ollb: true, onSelectPuzzle: id => clicks.push(id)}));
+  const props = {...selected, onSelectPuzzle: id => clicks.push(id)};
+  await render(h(UserSolutionsProvider, {ollb: []},
+    h(PuzzleSidebar, {...props, tree, ollb: true, footer: h(SolutionUpload, props)})));
   assert.match(container.textContent, /OM Record AnalyzerOpus Magnum LLM Leaderboard/);
-  assert.equal(container.querySelector('.sidebar-upload-panel'), null);
+  assert.ok(container.querySelector('.sidebar-upload-panel input[type=file]'));
+  assert.equal(container.querySelector('a[href="#/validator"]'), null);
   const toggles = container.querySelectorAll('button[aria-expanded=true]');
   assert.equal(toggles.length, 2);
   assert.equal(toggles[0].textContent, 'Campaign');

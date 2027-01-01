@@ -2,11 +2,12 @@ import type { PartialListener, VerifySolutionResult } from './types'
 import { runVerification } from './run'
 import { compileVerifierModule } from './verifier'
 
-interface PoolTask {
+export interface PoolTask {
   puzzleId: string
   puzzleType: string
   solutionBytes: Uint8Array
   puzzleBytes: Uint8Array
+  victoryOnly?: boolean
 }
 
 type JobResolve = (r: VerifySolutionResult) => void
@@ -125,7 +126,7 @@ function flushQueueToMainThread(): void {
 }
 
 function runOnMainThread(task: PoolTask, onPartial?: PartialListener): Promise<VerifySolutionResult> {
-  return runVerification(task.solutionBytes, task.puzzleBytes, task.puzzleType, task.puzzleId, onPartial)
+  return runVerification(task.solutionBytes, task.puzzleBytes, task.puzzleType, task.puzzleId, onPartial, task.victoryOnly)
 }
 
 function makeErrorResult(task: PoolTask, error: string): VerifySolutionResult {
@@ -144,13 +145,7 @@ function dispatch(w: Worker, task: PoolTask, resolve: JobResolve, onPartial?: Pa
   const id = nextId++
   callbacks.set(id, { resolve, onPartial, puzzleId: task.puzzleId, puzzleType: task.puzzleType })
   workerCurrent.set(w, id)
-  const msg = {
-    id,
-    puzzleId: task.puzzleId,
-    puzzleType: task.puzzleType,
-    solutionBytes: task.solutionBytes,
-    puzzleBytes: task.puzzleBytes,
-  }
+  const msg = { ...task, id }
   const buffer = task.solutionBytes.buffer
   try {
     w.postMessage(msg, [buffer])
