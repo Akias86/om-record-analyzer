@@ -12,6 +12,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
 import { FlaskConical, Send, Sparkles, Trash2, Upload } from 'lucide-react'
+import { DispersionButton } from './DispersionButton'
 import { getPuzzleTree } from '../api/om'
 import type { CollectionTreeNode } from '../api/om'
 import { PUZZLE_TYPE_LABELS } from '../types'
@@ -326,19 +327,26 @@ export function PuzzleSidebar({
         />
       }
       topContent={
-        <div className="sidebar-search-box">
-          <TextInput
-            type="search"
-            label="Search puzzles"
-            isLabelHidden
-            startIcon="search"
-            hasClear
-            size="sm"
-            width="100%"
-            placeholder="Search puzzles..."
-            value={search}
-            onChange={(val) => setSearch(val)}
-          />
+        <div className="sidebar-top-content">
+          {!ollb && (
+            <div className="sidebar-llm-slot">
+              <DispersionButton size="sm" href="/llm/" label="LLM Leaderboard" />
+            </div>
+          )}
+          <div className="sidebar-search-box">
+            <TextInput
+              type="search"
+              label="Search puzzles"
+              isLabelHidden
+              startIcon="search"
+              hasClear
+              size="sm"
+              width="100%"
+              placeholder="Search puzzles..."
+              value={search}
+              onChange={(val) => setSearch(val)}
+            />
+          </div>
         </div>
       }
       footer={footer}

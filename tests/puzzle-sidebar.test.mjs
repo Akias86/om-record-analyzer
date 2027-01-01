@@ -26,6 +26,7 @@ test('OLLB reuses the local upload footer with its supplied puzzle tree and no c
   assert.match(container.textContent, /OM Record AnalyzerOpus Magnum LLM Leaderboard/);
   assert.ok(container.querySelector('.sidebar-upload-panel input[type=file]'));
   assert.equal(container.querySelector('a[href="#/validator"]'), null);
+  assert.equal(container.querySelector('a[href="/llm/"]'), null);
   const toggles = container.querySelectorAll('button[aria-expanded=true]');
   assert.equal(toggles.length, 2);
   assert.equal(toggles[0].textContent, 'Campaign');
@@ -61,5 +62,6 @@ test('the community sidebar keeps its own puzzle request, heading and upload foo
   assert.equal(fetch.mock.calls[0].arguments[0], '/api/om/puzzles');
   assert.match(container.textContent, /OM Record AnalyzerOpus Magnum Leaderboard/);
   assert.ok(container.querySelector('.sidebar-upload-panel input[type=file]'));
+  assert.ok(container.querySelector('a[href="/llm/"]'));
   assert.ok(container.querySelector('[role=group] [role=group] #puzzle-P007 [aria-current=page]'));
 });
