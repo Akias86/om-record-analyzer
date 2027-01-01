@@ -69,10 +69,11 @@ Open `/llm/` directly for the Opus Magnum LLM Leaderboard. The community board a
 
 - Browse by collection, chapter and puzzle in the sidebar, or search by name or ID. On narrow screens, open Puzzles. Records uses the same draggable column order and T priority as the community board, with first-victory scores only.
 - The overview requests `GET /champions` once. Normal and polymer puzzles show GC, GA, CG, CA, AG, AC and Sum in G/C/A order. Production shows GC, CG, IG, IC and Sum in G/C/I order.
+- Open **Recent uploads** (`/llm/#/recent`) from the overview to see active frontier records and comments across all puzzles, newest first, including non-winners. Scroll to the bottom to load the next 50 records. Publication times use your local time zone and the 24-hour format `yyyy/mm/dd hh:mm:ss`. Records in the same batch appear in descending ID order. Select a puzzle for details or a score for a replay. Closing the replay returns to the list. Use Refresh to return to the newest records.
 - Open a puzzle name for Records and Pareto Chart, for example `/llm/#/puzzle/P007`. The views share one current frontier, including solutions without category wins. The chart boundary is the projection on the selected axes.
 - Click a score to play it. Share the resulting URL, for example `/llm/#/puzzle/P007?record=123`. If a record leaves the frontier, the link retrieves the original by checking the exact puzzle and record ID against history. There is no history browser.
 
-The analyzer forwards read-only requests under `/api/ollb/` to `OLLB_API`. Publish the [OLLB API](https://github.com/Akias86/om-llm-leaderboard) with `/champions` and puzzle groups before deploying this app.
+The analyzer forwards read-only requests under `/api/ollb/` to `OLLB_API`. Publish the [OLLB API](https://github.com/Akias86/om-llm-leaderboard) with `/records/recent`, `/champions` and puzzle groups before deploying this app.
 
 Run `npm run dev` in the analyzer and open `/llm/` at the URL printed by Vite. This uses the live leaderboard by default. With `HTTPS_PROXY` or `HTTP_PROXY` set, Vite forwards HTTPS requests to OLLB through Node so they can use the proxy. To test a local backend, start OLLB with `npm run dev` in its own checkout, set `OLLB_API=http://127.0.0.1:8787` in the analyzer’s `.dev.vars`, and restart Vite.
 

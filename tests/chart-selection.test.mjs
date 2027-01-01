@@ -32,7 +32,6 @@ function chartDom(t) {
   shim('localStorage', dom.window.localStorage);
   shim('ResizeObserver', FixedSizeObserver);
   shim('CSS', dom.window.CSS ?? {supports: () => false});
-  shim('Node', dom.window.Node);
   // happy-dom's Animation.cancel throws on detached Astryx segmented-control tracks.
   t.mock.method(dom.window.Animation.prototype, 'cancel', () => {});
   return dom;

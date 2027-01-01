@@ -1,4 +1,4 @@
-const OLLB_PATH = /^\/api\/ollb(\/(?:champions|puzzles(?:\/P\d{3}b?\/(?:frontier|history))?|records\/([1-9]\d*)\/file))$/
+const OLLB_PATH = /^\/api\/ollb(\/(?:champions|records\/recent|puzzles(?:\/P\d{3}b?\/(?:frontier|history))?|records\/([1-9]\d*)\/file))$/
 
 // OLLB publishes whole batches. Keep its live reads out of the community cache.
 export async function readOllb(url: URL, method: string | undefined, origin: string) {
@@ -12,10 +12,11 @@ export async function readOllb(url: URL, method: string | undefined, origin: str
   const search = url.searchParams
   const headers = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
   const error = (status: number) => new Response(null, { status, headers })
-  if (path.endsWith('/history')) {
+  const history = path.endsWith('/history')
+  if (history || path === '/records/recent') {
     // A shared replay looks up one record, never a page of historical results.
     const before = search.get('before')
-    if (search.get('limit') !== '1' || search.size !== (before === null ? 1 : 2) ||
+    if ((history && search.get('limit') !== '1') || search.size !== Number(history) + Number(before !== null) ||
         (before !== null && (!/^[1-9]\d*$/.test(before) || !Number.isSafeInteger(Number(before))))) {
       return error(400)
     }

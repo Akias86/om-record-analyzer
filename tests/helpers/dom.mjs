@@ -10,7 +10,7 @@ export function createDom(t) {
     settings: {disableIframePageLoading: true, disableCSSFileLoading: true},
   });
   const values = {
-    window, document: window.document,
+    window, document: window.document, Node: window.Node,
     HTMLElement: window.HTMLElement, HTMLImageElement: window.HTMLImageElement,
     ResizeObserver: window.ResizeObserver,
     getComputedStyle: window.getComputedStyle.bind(window),

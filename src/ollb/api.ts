@@ -88,6 +88,27 @@ export async function getPuzzles(signal: AbortSignal) {
   return puzzles
 }
 
+export async function getRecent(puzzles: Puzzle[], signal: AbortSignal, before?: number | null) {
+  type Upload = Entry & { enteredAt: number }
+  const path = before == null ? '/records/recent' : `/records/recent?before=${before}`
+  const { records, nextBefore } = await request<{ records: Upload[]; nextBefore: number | null }>(path, signal)
+  if (nextBefore !== null && (!records.length || nextBefore !== records.at(-1)?.id)) {
+    throw new Error('Invalid recent OLLB cursor')
+  }
+  const byId = new Map(puzzles.map(p => [p.id, p]))
+  let upper = before ?? Infinity
+  const rows = records.map(entry => {
+    const puzzle = byId.get(entry.puzzleId)
+    const time = new Date(entry.enteredAt)
+    if (entry.id >= upper || !puzzle || !entry.active || !Number.isSafeInteger(entry.enteredAt) || !Number.isFinite(time.getTime())) {
+      throw new Error('Invalid recent OLLB record')
+    }
+    upper = entry.id
+    return { ...toRow(puzzle, entry, []), time }
+  })
+  return { rows, nextBefore }
+}
+
 export async function getChampions(signal: AbortSignal): Promise<OverviewPuzzle[]> {
   type Ranked = Puzzle & { manifolds: Ranking[]; records: Summary[] }
   const { puzzles } = await request<{ puzzles: Ranked[] }>('/champions', signal)

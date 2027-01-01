@@ -18,6 +18,7 @@ import { chapter, getChampions, getFrontier, getPastRecord, getPuzzles, puzzleTr
 import { readRoute } from './navigation'
 import { useRequest } from './useRequest'
 import { Overview } from './Overview'
+import { RecentUploads } from './RecentUploads'
 import Detail from './Detail'
 import './ollb.css'
 
@@ -35,9 +36,10 @@ function initialTheme(): ThemeMode {
 export default function OllbApp() {
   const [mode, setMode] = useState(initialTheme)
   const [route, setRoute] = useState(currentRoute)
-  const { overview, puzzleId, recordId, invalid } = route
+  const { view, puzzleId, recordId, invalid } = route
+  const overview = view === 'overview'
   const narrow = useMediaQuery('(max-width: 47.99rem)')
-  const compactMenu = useMediaQuery('(max-width: 22rem)')
+  const compactMenu = useMediaQuery('(max-width: 25rem)')
   const [menuOpen, setMenuOpen] = useState(false)
   const selectPuzzle = useCallback((id: string | null) => {
     setMenuOpen(false)
@@ -58,9 +60,9 @@ export default function OllbApp() {
   const play = useCallback((hash: string) => {
     // A second click while the first replay is loading replaces it.
     if (currentRoute().recordId) history.replaceState(history.state, '', hash)
-    else history.pushState({ ollb: overview ? 'overview' : 'detail' }, '', hash)
+    else history.pushState({ ollb: view }, '', hash)
     refreshRoute()
-  }, [overview, refreshRoute])
+  }, [view, refreshRoute])
   const close = useCallback(() => {
     if (route.internal) return history.back()
     history.replaceState(null, '', puzzleId ? puzzleHash(puzzleId) : '#/')
@@ -89,13 +91,13 @@ export default function OllbApp() {
   useEffect(() => { if (playing) setPrevious(playing) }, [playing])
   const viewer = playing ?? previous
   useEffect(() => {
-    document.title = puzzle ? `${puzzle.name} · OLLB` : 'OM LLM Leaderboard'
-  }, [puzzle])
+    document.title = puzzle ? `${puzzle.name} · OLLB` : view === 'recent' ? 'Recent uploads · OLLB' : 'OM LLM Leaderboard'
+  }, [puzzle, view])
 
   const invalidLink = invalid || (puzzleId && puzzles && !puzzle)
-  const failure = index.error ? index : !overview && frontier.error ? frontier : null
+  const failure = index.error ? index : view === 'detail' && frontier.error ? frontier : null
   const replayError = frontier.error ? frontier : past.error ? past : null
-  const selected = overview ? undefined : puzzle
+  const selected = view === 'detail' ? puzzle : undefined
   const sidebar = (
     <PuzzleSidebar ollb tree={tree} loading={!puzzles && !failure && !invalidLink}
       selectedPuzzleId={selected?.id ?? null} onSelectPuzzle={selectPuzzle}
@@ -103,7 +105,7 @@ export default function OllbApp() {
   )
   const menu = narrow && (
     <Button label="Puzzles" variant="secondary" size="sm" icon={<Menu size={14} />}
-      isIconOnly={compactMenu && !overview} onClick={() => setMenuOpen(true)} />
+      isIconOnly={compactMenu} onClick={() => setMenuOpen(true)} />
   )
   return (
     <Theme theme={analyzerTheme} mode={mode}>
@@ -120,6 +122,8 @@ export default function OllbApp() {
             </VStack>
           ) : overview && champions.data ? (
             <Overview menu={menu} puzzles={champions.data} onPlay={play} />
+          ) : view === 'recent' && puzzles ? (
+            <RecentUploads menu={menu} puzzles={puzzles} onPlay={play} />
           ) : puzzle ? (
             <Detail menu={menu} puzzle={puzzle} records={frontier.data ?? []} loading={!frontier.data}
               onPlay={play} playbackOpen={!!playing} />

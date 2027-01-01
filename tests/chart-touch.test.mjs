@@ -62,7 +62,6 @@ async function setup(t, narrow = false) {
   shim('localStorage', dom.window.localStorage);
   shim('ResizeObserver', FixedSizeObserver);
   shim('CSS', dom.window.CSS ?? {supports: () => false});
-  shim('Node', dom.window.Node);
   t.mock.method(dom.window.Animation.prototype, 'cancel', () => {});
   dom.window.localStorage.setItem('om-chart:xMetric', 'cost');
   dom.window.localStorage.setItem('om-chart:yMetric', 'cycles');
@@ -177,7 +176,6 @@ test('hook order survives loading -> ready -> loading transitions', async t => {
   shim('localStorage', dom.window.localStorage);
   shim('ResizeObserver', FixedSizeObserver);
   shim('CSS', dom.window.CSS ?? {supports: () => false});
-  shim('Node', dom.window.Node);
   dom.window.localStorage.setItem('om-chart:xMetric', 'cost');
   dom.window.localStorage.setItem('om-chart:yMetric', 'cycles');
   const props = shared => ({puzzleId: 'P007', shared, onPlayRecord() {}, onPlayUserSolution() {}, playbackOpen: false});

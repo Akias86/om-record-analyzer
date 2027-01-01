@@ -16,7 +16,7 @@
   flex: none;
 }
 
-.ollb-grid table {
+:is(.ollb-grid, .ollb-recent) table {
   table-layout: auto;
   font-variant-numeric: tabular-nums;
 }
@@ -35,9 +35,12 @@
   padding: 0;
 }
 
-.ollb-grid a {
+:is(.ollb-grid, .ollb-recent) a {
   color: inherit;
   text-decoration: none;
+}
+
+.ollb-grid a {
   display: block;
   padding: var(--spacing-2) var(--spacing-1);
 }
@@ -47,7 +50,7 @@
   color: var(--text);
 }
 
-.ollb-grid th a {
+:is(.ollb-grid, .ollb-recent) th a {
   display: flex;
   gap: var(--spacing-2);
   align-items: baseline;
@@ -55,24 +58,127 @@
   color: var(--text-h);
 }
 
-.ollb-grid code {
+:is(.ollb-grid, .ollb-recent) code {
   font-family: var(--mono);
   font-weight: normal;
   color: var(--text);
 }
 
-.ollb-grid strong {
+:is(.ollb-grid, .ollb-recent) strong {
   font-weight: var(--font-weight-semibold);
 }
 
-.ollb-grid a:is(:hover, :focus-visible) {
+:is(.ollb-grid, .ollb-recent) a:is(:hover, :focus-visible) {
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: var(--spacing-0-5);
 }
 
-.ollb-grid a:focus-visible {
+:is(.ollb-grid, .ollb-recent) a:focus-visible {
   outline-offset: calc(-1 * var(--spacing-0-5));
+}
+
+.ollb-recent {
+  container-type: inline-size;
+}
+
+.ollb-recent th,
+.ollb-recent .records-table-td-num {
+  text-align: left;
+}
+
+.ollb-recent tr > :last-child {
+  text-align: right;
+}
+
+.ollb-recent .records-table-td-num a {
+  color: var(--accent-text);
+}
+
+.ollb-recent .ollb-comment {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ollb-recent footer {
+  display: flex;
+  justify-content: center;
+  padding: var(--spacing-2);
+}
+
+@container (width >= 40rem) {
+  .ollb-recent th:first-child {
+    width: 30%;
+    white-space: normal;
+  }
+
+  .ollb-recent .ollb-comment {
+    width: 32%;
+  }
+}
+
+@container (width < 40rem) {
+  .ollb-recent :is(table, tbody) {
+    display: block;
+  }
+
+  .ollb-recent thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .ollb-recent tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ollb-recent .records-table-td {
+    height: auto;
+    border-bottom: none;
+  }
+
+  .ollb-recent tbody tr:not(:last-child) {
+    border-bottom: thin solid var(--border);
+  }
+
+  .ollb-recent :is(th, .records-table-td-num) {
+    padding-bottom: var(--spacing-1);
+  }
+
+  .ollb-recent td:not(.records-table-td-num) {
+    padding-top: 0;
+    font-size: var(--font-size-sm);
+  }
+
+  .ollb-recent .records-table-td-num {
+    text-align: right;
+  }
+
+  .ollb-recent .ollb-comment:empty {
+    display: none;
+  }
+
+  .ollb-recent .ollb-comment:empty + td {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+
+  .ollb-recent strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@container (width < 24rem) {
+  .ollb-recent tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ollb-recent tr > :last-child,
+  .ollb-recent .records-table-td-num {
+    padding-top: 0;
+    text-align: left;
+  }
 }
 
 .ollb-notice {
@@ -143,6 +249,7 @@
     width: 100%;
     order: -1;
     justify-content: space-between;
+    gap: var(--spacing-0-5);
   }
 
   .ollb-content .app-page-title {

@@ -51,11 +51,7 @@ test('OLLB uses the supplied collection, chapter and puzzle tree without communi
 });
 
 test('the community sidebar keeps its own puzzle request, heading and upload footer', async t => {
-  const {container, render, window} = createDom(t);
-  // Astryx reads text nodes to announce the initial loading spinner.
-  const original = globalThis.Node;
-  globalThis.Node = window.Node;
-  t.after(() => { if (original) globalThis.Node = original; else delete globalThis.Node; });
+  const {container, render} = createDom(t);
   const fetch = t.mock.method(globalThis, 'fetch', async () =>
     Response.json(puzzles.map(puzzle => ({...puzzle, group: {...group, collection}}))));
   await render(h(UserSolutionsProvider, null, h(Sidebar, {...selected, onSelectPuzzle: () => {}})));

@@ -6,15 +6,17 @@ export function replayHash(puzzle: string, id: string | number) {
 }
 
 export function readRoute(hash: string, state: { ollb?: string } | null) {
+  const recent = hash === '#/recent'
   const match = /^#\/puzzle\/(P\d{3}b?)(?:\?record=([1-9]\d*))?$/.exec(hash)
   const puzzleId = match?.[1]
   const recordId = match?.[2] ? Number(match[2]) : undefined
-  const invalid = (!match && !['', '#', '#/'].includes(hash))
+  const invalid = (!match && !recent && !['', '#', '#/'].includes(hash))
     || (recordId !== undefined && !Number.isSafeInteger(recordId))
+  const source = recordId && state?.ollb
   return {
     puzzleId, recordId, invalid,
-    overview: !puzzleId || (!!recordId && state?.ollb === 'overview'),
-    internal: !!recordId && !!state?.ollb,
+    view: recent || source === 'recent' ? 'recent' : !puzzleId || source === 'overview' ? 'overview' : 'detail',
+    internal: !!source,
   }
 }
 

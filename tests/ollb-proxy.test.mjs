@@ -9,7 +9,7 @@ const read = (path, init) => worker.fetch(new Request('https://analyzer.example/
 test('OLLB reads forward only public GETs to the bound service without sharing caches or cookies', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ok: true}, {headers: {'Set-Cookie': 'private=1', 'Cache-Control': 'public'}}));
-  for (const path of ['champions', 'champions', 'puzzles', 'puzzles/P030b/frontier',
+  for (const path of ['champions', 'champions', 'records/recent', 'records/recent?before=123', 'puzzles', 'puzzles/P030b/frontier',
     'puzzles/P007/history?before=124&limit=1', 'puzzles/P007/history?limit=1']) {
     const res = await read(path, {headers: {Cookie: 'secret=1', Authorization: 'Bearer hidden'}});
     const [target, {signal, ...init}] = upstream.mock.calls.at(-1).arguments;
@@ -21,7 +21,7 @@ test('OLLB reads forward only public GETs to the bound service without sharing c
     assert.equal(res.headers.get('set-cookie'), null);
     assert.deepEqual(await res.json(), {ok: true});
   }
-  assert.equal(upstream.mock.callCount(), 6);
+  assert.equal(upstream.mock.callCount(), 8);
 });
 
 test('OLLB distinguishes an upstream timeout from a connection failure', async t => {
@@ -55,11 +55,13 @@ test('solution downloads retain the original bytes and use the matched record ID
 
 test('unapproved paths, writes and invalid lookup parameters never reach OLLB', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json([]));
-  for (const path of ['submissions', 'records/0/file', 'puzzles/P007/file', 'puzzles/P007%2Fother/frontier',
+  for (const path of ['submissions', 'records/changes/1970-01-01T00:00:00Z', 'records/0/file', 'puzzles/P007/file', 'puzzles/P007%2Fother/frontier',
     'puzzles/P007/other', '/other.example/champions']) {
     assert.equal((await read(path)).status, 404);
   }
-  for (const path of ['champions?other=2', 'records/9007199254740992/file', 'puzzles/P007/history',
+  for (const path of ['records/recent?limit=200', 'records/recent?before=1&before=2', 'records/recent?before=1&limit=1',
+    'records/recent?before=0', 'records/recent?before=9007199254740992', 'records/recent?before=1e2',
+    'champions?other=2', 'records/9007199254740992/file', 'puzzles/P007/history',
     'puzzles/P007/history?limit=2', 'puzzles/P007/history?limit=1&before=0',
     'puzzles/P007/history?limit=1&before=9007199254740992', 'puzzles/P007/history?limit=1&limit=1']) {
     assert.equal((await read(path)).status, 400);
