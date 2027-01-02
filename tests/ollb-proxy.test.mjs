@@ -9,9 +9,12 @@ const read = (path, init) => worker.fetch(new Request('https://analyzer.example/
 test('OLLB reads forward only public GETs to the bound service without sharing caches or cookies', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ok: true}, {headers: {'Set-Cookie': 'private=1', 'Cache-Control': 'public'}}));
-  for (const path of ['champions', 'champions', 'records/history', 'records/history?before=123', 'records/history?limit=100', 'puzzles', 'puzzles/P030b/frontier',
+  const paths = ['champions', 'champions', 'records/history', 'records/history?before=123', 'records/history?limit=100', 'puzzles', 'puzzles/P030b/frontier',
+    'challenges/weekly', 'challenges/weekly?week=previous', 'challenges/weekly?showAuthor=true',
+    'challenges/weekly?week=current&showAuthor=false', 'challenges/weekly?week=previous&showAuthor=true',
     'records/history?puzzle_id=P007', 'records/history?puzzle_id=P030b&before=124&limit=1', 'records/history?puzzle_id=P007&limit=1',
-    'puzzles/P007/history?before=124&limit=1', 'puzzles/P007/history?limit=1']) {
+    'puzzles/P007/history?before=124&limit=1', 'puzzles/P007/history?limit=1'];
+  for (const path of paths) {
     const res = await read(path, {headers: {Cookie: 'secret=1', Authorization: 'Bearer hidden'}});
     const [target, {signal, ...init}] = upstream.mock.calls.at(-1).arguments;
     assert.equal(String(target), env.OLLB_API + '/' + path);
@@ -22,7 +25,20 @@ test('OLLB reads forward only public GETs to the bound service without sharing c
     assert.equal(res.headers.get('set-cookie'), null);
     assert.deepEqual(await res.json(), {ok: true});
   }
-  assert.equal(upstream.mock.callCount(), 12);
+  assert.equal(upstream.mock.callCount(), paths.length);
+});
+
+test('weekly challenge preserves missing weeks and the retry delay for a pending draw', async t => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({error: 'no previous challenge'}, {status: 404}));
+  assert.equal((await read('challenges/weekly?week=previous')).status, 404);
+  upstream.mock.mockImplementation(async () =>
+    Response.json({error: 'weekly challenge unavailable'}, {status: 503, headers: {'Retry-After': '5'}}));
+  const res = await read('challenges/weekly');
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('retry-after'), '5');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(upstream.mock.callCount(), 2);
 });
 
 test('OLLB distinguishes an upstream timeout from a connection failure', async t => {
@@ -57,21 +73,25 @@ test('solution downloads retain the original bytes and use the matched record ID
 test('unapproved paths, writes and invalid lookup parameters never reach OLLB', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json([]));
   for (const path of ['submissions', 'history', 'records/recent', 'records/changes/1970-01-01T00:00:00Z', 'records/0/file', 'puzzles/P007/file', 'puzzles/P007%2Fother/frontier',
-    'puzzles/P007/other', '/other.example/champions']) {
+    'puzzles/P007/other', 'challenges', 'challenges/daily', 'challenges/weekly/extra', '/other.example/champions']) {
     assert.equal((await read(path)).status, 404);
   }
   for (const path of ['records/history?limit=101', 'records/history?before=1&before=2', 'records/history?limit=0', 'records/history?limit=1&limit=1',
     'records/history?before=0', 'records/history?before=9007199254740992', 'records/history?before=1e2', 'records/history?other=1',
     'records/history?id=P007', 'records/history?puzzle_id=', 'records/history?puzzle_id=7',
     'records/history?puzzle_id=P007&puzzle_id=P204', 'puzzles/P007/history?puzzle_id=P204&limit=1',
+    'challenges/weekly?week=next', 'challenges/weekly?week=', 'challenges/weekly?week=current&week=previous',
+    'challenges/weekly?showAuthor=1', 'challenges/weekly?showAuthor=true&showAuthor=true', 'challenges/weekly?limit=1',
     'champions?other=2', 'records/9007199254740992/file', 'puzzles/P007/history',
     'puzzles/P007/history?limit=2', 'puzzles/P007/history?limit=1&before=0',
     'puzzles/P007/history?limit=1&before=9007199254740992', 'puzzles/P007/history?limit=1&limit=1']) {
     assert.equal((await read(path)).status, 400);
   }
-  const res = await read('champions', {method: 'POST'});
-  assert.equal(res.status, 405);
-  assert.equal(res.headers.get('allow'), 'GET');
+  for (const path of ['champions', 'challenges/weekly']) {
+    const res = await read(path, {method: 'POST'});
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get('allow'), 'GET');
+  }
   assert.equal(upstream.mock.callCount(), 0);
 });
 

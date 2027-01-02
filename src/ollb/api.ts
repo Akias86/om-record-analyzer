@@ -28,6 +28,16 @@ interface HistoryPage {
   nextBefore: number | null
 }
 
+interface WeeklyResponse {
+  puzzleId: string
+  startsAt: number
+  endsAt: number
+  order: string
+  round: number
+  randomness: string
+  rankings: (Summary & { rank: number; author?: string })[]
+}
+
 interface Ranking {
   id: string
   champions: Record<string, number | null>
@@ -65,11 +75,18 @@ export function puzzleTree(puzzles: Puzzle[]): CollectionTreeNode[] {
   }))
 }
 
-async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api/ollb' + path, { signal })
+function fetchOllb(path: string, signal?: AbortSignal) {
+  return fetch('/api/ollb' + path, { signal })
+}
+
+function readJson<T>(response: Response): Promise<T> {
   if (response.status === 504) throw new Error('OLLB request timed out')
   if (!response.ok) throw new Error(`OLLB request failed (HTTP ${response.status})`)
   return response.json()
+}
+
+async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return readJson<T>(await fetchOllb(path, signal))
 }
 
 function checkPuzzle(p: Puzzle) {
@@ -81,9 +98,9 @@ function checkPuzzle(p: Puzzle) {
   }
 }
 
-function checkRecord({ id, score: { G, C, A, I, T } }: Summary) {
-  if (!Number.isSafeInteger(id) || id < 1 || typeof T !== 'boolean'
-      || ![G, C, A, I].every(n => Number.isSafeInteger(n) && n >= 0)) {
+function checkRecord({ id, score }: Summary) {
+  if (!Number.isSafeInteger(id) || id < 1 || typeof score?.T !== 'boolean'
+      || ![score.G, score.C, score.A, score.I].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('Invalid OLLB record')
   }
 }
@@ -92,6 +109,48 @@ export async function getPuzzles(signal: AbortSignal) {
   const { puzzles } = await request<{ puzzles: Puzzle[] }>('/puzzles', signal)
   puzzles.forEach(checkPuzzle)
   return puzzles
+}
+
+export async function getWeeklyChallenge(
+  puzzles: Puzzle[], signal: AbortSignal, week: 'current' | 'previous' = 'current', showAuthor = false,
+) {
+  const query = new URLSearchParams()
+  if (week === 'previous') query.set('week', week)
+  if (showAuthor) query.set('showAuthor', 'true')
+  const response = await fetchOllb('/challenges/weekly' + (query.size ? '?' + query : ''), signal)
+  if (response.status === 404 && week === 'previous') return null
+  if (response.status === 503) {
+    const delay = response.headers.get('Retry-After')
+    throw new Error('The challenge draw is not ready. ' + (delay ? `Retry in ${delay} seconds.` : 'Try again soon.'))
+  }
+  const { puzzleId, startsAt, endsAt, order, round, randomness, rankings } = await readJson<WeeklyResponse>(response)
+  const puzzle = puzzles.find(p => p.id === puzzleId)
+  const start = new Date(startsAt)
+  const end = new Date(endsAt)
+  const metrics = typeof order === 'string' ? [...order.replace(/^T/, '')] : []
+  const expected = puzzle?.type === 'production' ? 'CGI' : 'ACGI'
+  if (!puzzle || !Number.isSafeInteger(startsAt) || !Number.isSafeInteger(endsAt) || !(start < end)
+      || metrics.toSorted().join('') !== expected
+      || !Number.isSafeInteger(round) || round < 1 || typeof randomness !== 'string' || !/^[0-9a-f]{64}$/.test(randomness)
+      || !Array.isArray(rankings)) {
+    throw new Error('Invalid OLLB weekly challenge')
+  }
+  // Weekly standings include records that have since left the puzzle frontier.
+  const ids = new Set<number>()
+  const rows = rankings.map((entry, i) => {
+    checkRecord(entry)
+    const { rank, id, score, author } = entry
+    if (rank !== i + 1 || ids.has(id) || (order.startsWith('T') && !score.T)
+        || (showAuthor && typeof author !== 'string')) {
+      throw new Error('Invalid OLLB weekly ranking')
+    }
+    ids.add(id)
+    return {
+      rank, id, score, author: showAuthor ? author : undefined,
+      fullFormattedScore: formatFullScore(fromScore(score), puzzleType(puzzle)),
+    }
+  })
+  return { puzzle, start, end, order, metrics: metrics as ('G' | 'C' | 'A' | 'I')[], round, randomness, rows }
 }
 
 export async function getRecent(puzzles: Puzzle[], signal: AbortSignal, before?: number | null) {
@@ -144,11 +203,15 @@ export function ollbScore({ cost, cycles, area, instructions, trackless }:
   }
 }
 
+function fromScore({ G, C, A, I, T }: Summary['score']) {
+  return ollbScore({ cost: G, cycles: C, area: A, instructions: I, trackless: T })
+}
+
 function toRow(p: Puzzle, entry: Entry, categories: string[]): Row {
   checkRecord(entry)
   if (entry.puzzleId !== p.id || typeof entry.active !== 'boolean') throw new Error('Invalid OLLB record')
-  const { id, active, score: { G, C, A, I, T }, comment } = entry
-  const score = ollbScore({ cost: G, cycles: C, area: A, instructions: I, trackless: T })
+  const { id, active, comment } = entry
+  const score = fromScore(entry.score)
   const type = puzzleType(p)
   const formatted = formatFullScore(score, type)
   return {

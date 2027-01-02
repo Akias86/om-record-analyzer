@@ -20,6 +20,7 @@ import { readRoute } from './navigation'
 import { useRequest } from './useRequest'
 import { Overview } from './Overview'
 import { RecentUploads } from './RecentUploads'
+import { WeeklyChallenge } from './WeeklyChallenge'
 import Detail from './Detail'
 import './ollb.css'
 
@@ -45,7 +46,7 @@ export default function OllbApp() {
   const compactMenu = useMediaQuery('(max-width: 25rem)')
   const [menuOpen, setMenuOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
-  const [recentVersion, setRecentVersion] = useState(0)
+  const [uploadsVersion, setUploadsVersion] = useState(0)
   const selectPuzzle = useCallback((id: string | null) => {
     setMenuOpen(false)
     location.hash = id ? puzzleHash(id) : '#/'
@@ -113,7 +114,8 @@ export default function OllbApp() {
   useEffect(() => { if (playing) setPrevious(playing) }, [playing])
   const viewer = playing ?? previous
   useEffect(() => {
-    document.title = puzzle ? `${puzzle.name} · OLLB` : view === 'recent' ? 'Recent uploads · OLLB' : 'OM LLM Leaderboard'
+    const title = puzzle?.name ?? (view === 'recent' ? 'Recent uploads' : view === 'weekly' ? 'Weekly challenge' : null)
+    document.title = title ? `${title} · OLLB` : 'OM LLM Leaderboard'
   }, [puzzle, view])
 
   const invalidLink = invalid || (puzzleId && puzzles && !puzzle)
@@ -121,16 +123,18 @@ export default function OllbApp() {
   const replayError = frontier.error ? frontier : past.error ? past : null
   const selected = view === 'detail' ? puzzle : undefined
   const sidebar = (
-    <PuzzleSidebar ollb tree={tree} loading={!puzzles && !failure && !invalidLink}
+    <PuzzleSidebar ollb ollbView={invalidLink ? undefined : view} onNavigate={() => setMenuOpen(false)}
+      tree={tree} loading={!puzzles && !failure && !invalidLink}
       footer={puzzles && <SolutionUpload selectedPuzzleId={selected?.id ?? null} onSelectPuzzle={selectPuzzle}
         onSubmitFrontier={() => { setMenuOpen(false); setReviewOpen(true) }} />}
       selectedPuzzleId={selected?.id ?? null} onSelectPuzzle={selectPuzzle}
       expandCollectionId={selected?.collection} expandGroupId={selected && chapter(selected)} />
   )
-  const menu = narrow && (
-    <Button label="Puzzles" variant="secondary" size="sm" icon={<Menu size={14} />}
+  // Keep the memoized overview's props stable when toggling the drawer.
+  const menu = useMemo(() => narrow && (
+    <Button label="Menu" variant="secondary" size="sm" icon={<Menu size={14} />}
       isIconOnly={compactMenu} onClick={() => setMenuOpen(true)} />
-  )
+  ), [narrow, compactMenu])
   return (
     <Theme theme={analyzerTheme} mode={mode}>
       <ThemeModeContext.Provider value={{ mode, setMode: next => {
@@ -143,12 +147,14 @@ export default function OllbApp() {
               <VStack height="100%" align="center" justify="center" gap={3}>
                 <EmptyState title={invalidLink ? 'Invalid OLLB link' : 'Could not load leaderboard'}
                   description={failure?.error} actions={failure && <Button label="Retry" onClick={failure.retry} />} />
-                <Button label="Overview" href="#/" />
+                {menu}
               </VStack>
             ) : overview && champions.data ? (
               <Overview menu={menu} puzzles={champions.data} onPlay={play} />
             ) : view === 'recent' && puzzles ? (
-              <RecentUploads key={recentVersion} menu={menu} puzzles={puzzles} onPlay={play} />
+              <RecentUploads key={uploadsVersion} menu={menu} puzzles={puzzles} onPlay={play} />
+            ) : view === 'weekly' && puzzles ? (
+              <WeeklyChallenge key={uploadsVersion} menu={menu} puzzles={puzzles} onPlay={play} />
             ) : puzzle ? (
               <Detail menu={menu} puzzle={puzzle} records={frontier.data ?? []} loading={!frontier.data}
                 onPlay={play} onPlayUserSolution={setLocal} playbackOpen={!!playing} />
@@ -157,7 +163,7 @@ export default function OllbApp() {
             )}
           </AppShell>
           {narrow && (
-            <Drawer label="Puzzles" side="start" width={296} padding={0} isOpen={menuOpen} onOpenChange={setMenuOpen}>
+            <Drawer label="Menu" side="start" width={296} padding={0} isOpen={menuOpen} onOpenChange={setMenuOpen}>
               {sidebar}
             </Drawer>
           )}
@@ -165,7 +171,7 @@ export default function OllbApp() {
             <Suspense fallback={<Spinner label="Opening submissions…" />}>
               <SubmissionDialog puzzles={puzzles} onClose={() => setReviewOpen(false)} onSubmitted={() => {
                 if (overview) champions.retry()
-                else if (view === 'recent') setRecentVersion(n => n + 1)
+                else if (view === 'recent' || view === 'weekly') setUploadsVersion(n => n + 1)
                 else frontier.retry()
               }} />
             </Suspense>

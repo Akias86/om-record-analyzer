@@ -1,4 +1,4 @@
-const OLLB_PATH = /^\/api\/ollb(\/(?:champions|records\/history|puzzles(?:\/P\d{3}b?\/(?:frontier|history))?|records\/([1-9]\d*)\/file))$/
+const OLLB_PATH = /^\/api\/ollb(\/(?:champions|challenges\/weekly|records\/history|puzzles(?:\/P\d{3}b?\/(?:frontier|history))?|records\/([1-9]\d*)\/file))$/
 const MAX_BATCH_BYTES = 4 * 1024 * 1024
 
 // OLLB publishes whole batches. Keep its live reads out of the community cache.
@@ -15,7 +15,14 @@ export async function proxyOllb(url: URL, request: Request, origin: string) {
   const search = url.searchParams
   const headers = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
   const error = (status: number) => new Response(null, { status, headers })
-  if (path.endsWith('/history')) {
+  if (path === '/challenges/weekly') {
+    for (const [key, value] of search) {
+      if (search.getAll(key).length !== 1) return error(400)
+      if (key === 'week' && (value === 'current' || value === 'previous')) continue
+      if (key === 'showAuthor' && (value === 'true' || value === 'false')) continue
+      return error(400)
+    }
+  } else if (path.endsWith('/history')) {
     const legacy = path !== '/records/history'
     if (legacy && search.get('limit') !== '1') return error(400)
     for (const [key, value] of search) {
@@ -62,6 +69,10 @@ export async function proxyOllb(url: URL, request: Request, origin: string) {
     const upstream = await fetch(target, init)
     const received = upstream.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
     if (upstream.status >= 400) {
+      if (path === '/challenges/weekly' && upstream.status === 503) {
+        const delay = upstream.headers.get('Retry-After')
+        if (delay && /^\d+$/.test(delay)) headers.set('Retry-After', delay)
+      }
       if (submit && received === 'application/json') {
         const data = await upstream.json().catch(() => null) as { error?: unknown } | null
         if (typeof data?.error === 'string') return Response.json({ error: data.error }, { status: upstream.status, headers })

@@ -3,7 +3,9 @@
 }
 
 .ollb-overview {
-  overflow: auto;
+  /* The workspace sets the scrollport size. Sidebar animations should never
+     need the intrinsic height of every table to lay out the app shell. */
+  contain: strict;
   container-type: inline-size;
   color: var(--text-h);
 }
@@ -14,9 +16,20 @@
 
 .ollb-grid {
   flex: none;
+  /* Reserve a header and the actual row count until the table nears the
+     viewport. Once measured, auto reuses its real height. */
+  --ollb-estimated-row: 2.18rem;
+  contain-intrinsic-block-size: auto calc(2.25rem + var(--ollb-rows) * var(--ollb-estimated-row));
+  content-visibility: auto;
 }
 
-:is(.ollb-grid, .ollb-recent) table {
+@supports not (content-visibility: auto) {
+  .ollb-grid {
+    contain: layout style paint;
+  }
+}
+
+:is(.ollb-grid, .ollb-recent, .ollb-weekly) table {
   table-layout: auto;
   font-variant-numeric: tabular-nums;
 }
@@ -35,7 +48,7 @@
   padding: 0;
 }
 
-:is(.ollb-grid, .ollb-recent) a {
+:is(.ollb-grid, .ollb-recent, .ollb-weekly) a {
   color: inherit;
   text-decoration: none;
 }
@@ -68,18 +81,65 @@
   font-weight: var(--font-weight-semibold);
 }
 
-:is(.ollb-grid, .ollb-recent) a:is(:hover, :focus-visible) {
+:is(.ollb-grid, .ollb-recent, .ollb-weekly) a:is(:hover, :focus-visible) {
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: var(--spacing-0-5);
 }
 
-:is(.ollb-grid, .ollb-recent) a:focus-visible {
+:is(.ollb-grid, .ollb-recent, .ollb-weekly) a:focus-visible {
   outline-offset: calc(-1 * var(--spacing-0-5));
 }
 
-.ollb-recent {
+.ollb-recent,
+.ollb-weekly {
   container-type: inline-size;
+}
+
+.ollb-caption {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1em;
+  block-size: 1em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ollb-weekly th:first-child {
+  width: 1%;
+  text-align: center;
+  padding-inline: var(--spacing-4);
+}
+
+.ollb-weekly td:nth-child(2) {
+  text-align: left;
+}
+
+.ollb-weekly .ollb-metric {
+  text-align: right;
+  width: 14%;
+}
+
+.ollb-weekly .ollb-author {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The replay link already includes all five metrics on narrow screens. */
+@container (width < 42rem) {
+  .ollb-weekly .ollb-metric {
+    display: none;
+  }
+
+  .ollb-weekly th:first-child {
+    padding-inline: var(--spacing-2);
+  }
+}
+
+@container (width < 24rem) {
+  .ollb-weekly :is(th, td) {
+    padding-inline: var(--spacing-1-5);
+  }
 }
 
 .ollb-recent th,
@@ -91,7 +151,7 @@
   text-align: right;
 }
 
-.ollb-recent .records-table-td-num a {
+:is(.ollb-recent, .ollb-weekly) .records-table-td-num a {
   color: var(--accent-text);
 }
 
@@ -221,6 +281,11 @@
 }
 
 @container (width < 42rem) {
+  .ollb-grid {
+    /* The puzzle ID and name now occupy two lines. */
+    --ollb-estimated-row: 3.5rem;
+  }
+
   .ollb-grid th:first-child {
     position: sticky;
     left: 0;

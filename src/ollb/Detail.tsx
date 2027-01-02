@@ -1,6 +1,4 @@
 import { useCallback, useMemo, type ReactNode } from 'react'
-import { Button } from '@astryxdesign/core/Button'
-import { ArrowLeft } from 'lucide-react'
 import { PuzzleWorkspace } from '../components/PuzzleWorkspace'
 import { useLocalRecords, type PuzzleRecordsData } from '../state/usePuzzleRecords'
 import type { UserSolutionRecord } from '../state/userSolutions'
@@ -36,7 +34,7 @@ export default function Detail({ menu, puzzle, records, onPlay, onPlayUserSoluti
       title={puzzle.name}
       subtitle={chapter(puzzle)}
       puzzleType={puzzleType(puzzle)}
-      actions={<>{menu}<Button variant="secondary" href="#/" label="Overview" size="sm" icon={<ArrowLeft size={14} />} /></>}
+      actions={menu}
       shared={shared}
       tabs={tabs}
       onPlayRecord={playRecord}

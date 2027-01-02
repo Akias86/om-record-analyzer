@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from '
 import { Button } from '@astryxdesign/core/Button'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { Spinner } from '@astryxdesign/core/Spinner'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { PageHeader } from '../components/PuzzleWorkspace'
 import { puzzleHash } from '../lib/routes'
 import { getRecent, type Puzzle } from './api'
@@ -67,7 +67,6 @@ export function RecentUploads({ menu, puzzles, onPlay }: Props) {
     <section className="app-content ollb-content">
       <PageHeader title="Recent uploads" subtitle="Opus Magnum LLM Leaderboard" actions={<>
         {menu}
-        <Button variant="secondary" size="sm" href="#/" label="Overview" icon={<ArrowLeft size={14} />} />
         <Button variant="secondary" size="sm" label="Refresh uploads" icon={<RefreshCw size={14} />}
           isIconOnly isDisabled={!before && !data && !error} onClick={refresh} />
       </>} />

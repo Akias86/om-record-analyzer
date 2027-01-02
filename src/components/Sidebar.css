@@ -32,16 +32,6 @@
   padding-block: var(--spacing-0-5, 2px);
 }
 
-.sidebar-empty-wrap {
-  padding: var(--spacing-4, 16px) var(--spacing-2, 8px);
-}
-
-.sidebar-search-results {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .sidebar-count-pill {
   font-size: 11px;
   font-variant-numeric: tabular-nums;

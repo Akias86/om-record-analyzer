@@ -113,7 +113,7 @@ export default function SubmissionDialog({ puzzles, onClose, onSubmitted }: Prop
         )}
         {data && !data.missing && !rows.length && <Text>No local solutions improve the current frontier.</Text>}
         {!results && rows.length > 0 && <>
-          <Text size="sm">Accepted solution files, their embedded names and their comments will be public. OLLB stores your author name internally.</Text>
+          <Text size="sm">Accepted files, embedded names and comments are public. Anyone can see author names on the weekly leaderboard. Choose a name you can share.</Text>
           <TextInput label="Author" size="sm" width="100%" isRequired value={author} onChange={setAuthor}
             status={author.trim().length > 128 ? { type: 'error', message: 'Maximum 128 characters.' } : undefined} />
         </>}

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { memo, useState, useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
@@ -11,7 +11,7 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
-import { FlaskConical, Send, Sparkles, Trash2, Upload } from 'lucide-react'
+import { FlaskConical, History, LayoutDashboard, Send, Sparkles, Trash2, Trophy, Upload } from 'lucide-react'
 import { DispersionButton } from './DispersionButton'
 import { getPuzzleTree } from '../api/om'
 import type { CollectionTreeNode } from '../api/om'
@@ -220,72 +220,126 @@ export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFront
   )
 }
 
+const ollbPages = [
+  { view: 'overview', label: 'Overview', href: '#/', icon: LayoutDashboard },
+  { view: 'recent', label: 'Recent uploads', href: '#/recent', icon: History },
+  { view: 'weekly', label: 'Weekly challenge', href: '#/weekly', icon: Trophy },
+] as const
+
 interface PuzzleSidebarProps extends SidebarProps {
   tree: CollectionTreeNode[]
   loading?: boolean
   footer?: ReactNode
   ollb?: boolean
+  ollbView?: typeof ollbPages[number]['view'] | 'detail'
+  onNavigate?: () => void
 }
 
+function useExpandedItems(revealId?: string | null) {
+  // An absent key has never been opened. Keep visited branches mounted for the
+  // collapse animation and to avoid mounting their rows again on every toggle.
+  const [expanded, setExpanded] = useState(() => new Map<string, boolean>())
+  const setOpen = useCallback((id: string, open: boolean) => {
+    setExpanded(prev => prev.get(id) === open ? prev : new Map(prev).set(id, open))
+  }, [])
+  useEffect(() => {
+    if (revealId) setOpen(revealId, true)
+  }, [revealId, setOpen])
+  return [expanded, setOpen] as const
+}
+
+type PuzzleNode = CollectionTreeNode['groups'][number]['puzzles'][number]
+
+const PuzzleRow = memo(function PuzzleRow({ puzzle, selected, onSelectPuzzle, path }: {
+  puzzle: PuzzleNode
+  selected: boolean
+  onSelectPuzzle: SidebarProps['onSelectPuzzle']
+  path?: string
+}) {
+  return (
+    <section role="none" id={`puzzle-${puzzle.id}`} title={path}>
+      <SideNavItem
+        size="sm"
+        label={puzzle.displayName}
+        isSelected={selected}
+        onClick={() => onSelectPuzzle(selected ? null : puzzle.id)}
+        endContent={puzzle.type !== 'NORMAL' ? (
+          <Text className="sidebar-type-tag">{PUZZLE_TYPE_LABELS[puzzle.type] ?? puzzle.type}</Text>
+        ) : undefined}
+      />
+    </section>
+  )
+})
+
 export function PuzzleSidebar({
-  tree, loading, footer, ollb, selectedPuzzleId, onSelectPuzzle, expandCollectionId, expandGroupId,
+  tree, loading, footer, ollb, ollbView, onNavigate, selectedPuzzleId, onSelectPuzzle, expandCollectionId, expandGroupId,
 }: PuzzleSidebarProps) {
-  const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set())
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
+  const [expandedCollections, setCollectionOpen] = useExpandedItems(expandCollectionId)
+  const [expandedGroups, setGroupOpen] = useExpandedItems(expandGroupId)
   const [search, setSearch] = useState('')
 
-  useEffect(() => {
-    if (expandCollectionId) {
-      setExpandedCollections((prev) => (prev.has(expandCollectionId) ? prev : new Set(prev).add(expandCollectionId)))
-    }
-  }, [expandCollectionId])
-
-  useEffect(() => {
-    if (expandGroupId) {
-      setExpandedGroups((prev) => (prev.has(expandGroupId) ? prev : new Set(prev).add(expandGroupId)))
-    }
-  }, [expandGroupId])
-
-  const setCollectionOpen = useCallback((collectionId: string, isOpen: boolean) => {
-    setExpandedCollections((prev) => {
-      const next = new Set(prev)
-      if (isOpen) next.add(collectionId)
-      else next.delete(collectionId)
-      return next
-    })
-  }, [])
-
-  const setGroupOpen = useCallback((groupId: string, isOpen: boolean) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev)
-      if (isOpen) next.add(groupId)
-      else next.delete(groupId)
-      return next
-    })
-  }, [])
-
-  const handlePuzzleClick = useCallback(
-    (puzzleId: string) => {
-      onSelectPuzzle(puzzleId === selectedPuzzleId ? null : puzzleId)
-    },
-    [onSelectPuzzle, selectedPuzzleId],
-  )
-
-  const query = search.trim().toLowerCase()
+  // A leading "P" matches every puzzle ID. Let the next keystroke interrupt
+  // that render while keeping the controlled input up to date.
+  const query = useDeferredValue(search.trim().toLowerCase())
   const searchResults = useMemo(() => {
     if (!query) return null
-    const results: Array<{ id: string; displayName: string; type: string; path: string }> = []
+    const results: Array<{ puzzle: PuzzleNode; path: string }> = []
     for (const col of tree) {
       for (const grp of col.groups) {
         for (const puz of grp.puzzles) {
           if (puz.displayName.toLowerCase().includes(query) || puz.id.toLowerCase().includes(query)) {
-            results.push({ id: puz.id, displayName: puz.displayName, type: puz.type, path: `${col.displayName} / ${grp.displayName}` })
+            results.push({ puzzle: puz, path: `${col.displayName} / ${grp.displayName}` })
           }
         }
       }
     }
     return results
   }, [tree, query])
+
+  const catalog = useMemo(() => {
+    const row = (puzzle: PuzzleNode, path?: string) => (
+      <PuzzleRow key={puzzle.id} puzzle={puzzle} path={path}
+        selected={selectedPuzzleId === puzzle.id} onSelectPuzzle={onSelectPuzzle} />
+    )
+    if (searchResults) {
+      return searchResults.length ? (
+        <VStack className="sidebar-search-results" gap={0.5}>
+          {searchResults.map(({ puzzle, path }) => row(puzzle, path))}
+        </VStack>
+      ) : (
+        <VStack paddingBlock={4} paddingInline={2}>
+          <EmptyState isCompact title="No matching puzzles" description="Try searching by puzzle name or ID." />
+        </VStack>
+      )
+    }
+
+    // SideNavItem needs a child even before the first expansion to expose its toggle.
+    return tree.map(col => (
+      <SideNavItem
+        key={col.id}
+        label={col.displayName}
+        collapsible={{
+          isCollapsed: !expandedCollections.get(col.id),
+          onCollapsedChange: collapsed => setCollectionOpen(col.id, !collapsed),
+        }}
+      >
+        {expandedCollections.has(col.id) ? col.groups.map(grp => (
+          <SideNavItem
+            key={grp.id}
+            size="sm"
+            label={grp.displayName}
+            endContent={<Text className="sidebar-count-pill">{grp.puzzles.length}</Text>}
+            collapsible={{
+              isCollapsed: !expandedGroups.get(grp.id),
+              onCollapsedChange: collapsed => setGroupOpen(grp.id, !collapsed),
+            }}
+          >
+            {expandedGroups.has(grp.id) ? grp.puzzles.map(puzzle => row(puzzle)) : <></>}
+          </SideNavItem>
+        )) : <></>}
+      </SideNavItem>
+    ))
+  }, [tree, searchResults, selectedPuzzleId, onSelectPuzzle, expandedCollections, setCollectionOpen, expandedGroups, setGroupOpen])
 
   const selectionReveal = useRef({ puzzleId: selectedPuzzleId, done: false })
   useEffect(() => {
@@ -313,7 +367,7 @@ export function PuzzleSidebar({
 
   return (
     <SideNav
-      aria-label="Puzzle navigation"
+      aria-label={ollb ? 'Leaderboard navigation' : 'Puzzle navigation'}
       resizable={{ defaultWidth: 296, minWidth: 244, maxWidth: 420, autoSaveId: ollb ? 'ollb-sidebar-width' : 'om-sidebar-width' }}
       header={
         <SideNavHeading
@@ -327,13 +381,24 @@ export function PuzzleSidebar({
         />
       }
       topContent={
-        <div className="sidebar-top-content">
-          {!ollb && (
-            <div className="sidebar-llm-slot">
+        <VStack className="sidebar-top-content">
+          {ollb ? (
+            <VStack gap={0.5}>
+              {ollbPages.map(({ view, label, href, icon: Icon }) => (
+                <SideNavItem key={view} size="sm" label={label} icon={<Icon size={16} />}
+                  href={href} isSelected={ollbView === view}
+                  onClick={event => {
+                    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                    onNavigate?.()
+                  }} />
+              ))}
+            </VStack>
+          ) : (
+            <HStack className="sidebar-llm-slot">
               <DispersionButton size="sm" href="/llm/" label="LLM Leaderboard" />
-            </div>
+            </HStack>
           )}
-          <div className="sidebar-search-box">
+          <VStack className="sidebar-search-box">
             <TextInput
               type="search"
               label="Search puzzles"
@@ -346,8 +411,8 @@ export function PuzzleSidebar({
               value={search}
               onChange={(val) => setSearch(val)}
             />
-          </div>
-        </div>
+          </VStack>
+        </VStack>
       }
       footer={footer}
     >
@@ -355,82 +420,7 @@ export function PuzzleSidebar({
         <VStack padding={4} align="center">
           <Spinner size="md" label="Loading puzzles..." />
         </VStack>
-      ) : searchResults ? (
-        searchResults.length === 0 ? (
-          <div className="sidebar-empty-wrap">
-            <EmptyState
-              isCompact
-              title="No matching puzzles"
-              description="Try searching by puzzle name or ID."
-            />
-          </div>
-        ) : (
-          <div className="sidebar-search-results">
-            {searchResults.map((p) => (
-              <div key={p.id} id={`puzzle-${p.id}`} title={p.path}>
-                <SideNavItem
-                  size="sm"
-                  label={p.displayName}
-                  isSelected={selectedPuzzleId === p.id}
-                  onClick={() => handlePuzzleClick(p.id)}
-                  endContent={
-                    p.type !== 'NORMAL' ? (
-                      <span className="sidebar-type-tag">{PUZZLE_TYPE_LABELS[p.type] ?? p.type}</span>
-                    ) : undefined
-                  }
-                />
-              </div>
-            ))}
-          </div>
-        )
-      ) : (
-        tree.map((col) => {
-          const isColExpanded = expandedCollections.has(col.id)
-          return (
-            <SideNavItem
-              key={col.id}
-              label={col.displayName}
-              collapsible={{
-                isCollapsed: !isColExpanded,
-                onCollapsedChange: (collapsed) => setCollectionOpen(col.id, !collapsed),
-              }}
-            >
-              {col.groups.map((grp) => {
-                const grpKey = grp.id
-                const isGrpExpanded = expandedGroups.has(grpKey)
-                return (
-                  <SideNavItem
-                    key={grp.id}
-                    size="sm"
-                    label={grp.displayName}
-                    endContent={<span className="sidebar-count-pill">{grp.puzzles.length}</span>}
-                    collapsible={{
-                      isCollapsed: !isGrpExpanded,
-                      onCollapsedChange: (collapsed) => setGroupOpen(grpKey, !collapsed),
-                    }}
-                  >
-                    {grp.puzzles.map((puz) => (
-                      <div key={puz.id} id={`puzzle-${puz.id}`}>
-                        <SideNavItem
-                          size="sm"
-                          label={puz.displayName}
-                          isSelected={selectedPuzzleId === puz.id}
-                          onClick={() => handlePuzzleClick(puz.id)}
-                          endContent={
-                            puz.type !== 'NORMAL' ? (
-                              <span className="sidebar-type-tag">{PUZZLE_TYPE_LABELS[puz.type] ?? puz.type}</span>
-                            ) : undefined
-                          }
-                        />
-                      </div>
-                    ))}
-                  </SideNavItem>
-                )
-              })}
-            </SideNavItem>
-          )
-        })
-      )}
+      ) : catalog}
     </SideNav>
   )
 }

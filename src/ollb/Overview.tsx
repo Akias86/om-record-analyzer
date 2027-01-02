@@ -1,8 +1,6 @@
-import { memo, type ReactNode } from 'react'
-import { Button } from '@astryxdesign/core/Button'
+import { memo, type CSSProperties, type ReactNode } from 'react'
 import { HStack, VStack } from '@astryxdesign/core/Layout'
 import { Heading, Text } from '@astryxdesign/core/Text'
-import { History } from 'lucide-react'
 import { puzzleHash } from '../lib/routes'
 import { PageHeader } from '../components/PuzzleWorkspace'
 import { chapter, columns, scoreText, type OverviewPuzzle } from './api'
@@ -18,7 +16,8 @@ function ChapterTable({ puzzles, onPlay }: Props) {
   const categories = columns(production)
   const units = production ? 'G / C / I' : 'G / C / A'
   return (
-    <section className="records-table-wrap ollb-grid" aria-label={production ? 'Production' : 'Normal and polymer'}>
+    <section className="records-table-wrap ollb-grid" aria-label={production ? 'Production' : 'Normal and polymer'}
+      style={{ '--ollb-rows': puzzles.length } as CSSProperties}>
       <table className="records-table-table">
         <thead>
           <tr>
@@ -65,12 +64,9 @@ export const Overview = memo(function Overview({ puzzles, onPlay, menu }: Props 
   const groups = Map.groupBy(puzzles, chapter)
   return (
     <section className="app-content ollb-content">
-      <PageHeader title="Overview" subtitle="Opus Magnum LLM Leaderboard" actions={<>
-        {menu}
-        <Button variant="secondary" size="sm" label="Recent uploads" icon={<History size={14} />} href="#/recent" />
-      </>} />
+      <PageHeader title="Overview" subtitle="Opus Magnum LLM Leaderboard" actions={menu} />
       <section className="app-workspace-body">
-        <VStack gap={4} className="ollb-overview">
+        <VStack gap={4} height="100%" isScrollable className="ollb-overview">
           {Array.from(groups, ([title, group]) => (
             <VStack key={title} gap={2}>
               <Heading level={3} accessibilityLevel={2}>{title}</Heading>

@@ -5,10 +5,11 @@ import {act, createElement as h} from 'react';
 import {createDom} from './helpers/dom.mjs';
 import {importTs} from './helpers/import-ts.mjs';
 
-const {getChampions, getFrontier, getPastRecord, getRecent, puzzleTree, chapter} = await importTs(new URL('../src/ollb/api.ts', import.meta.url));
+const {getChampions, getFrontier, getPastRecord, getRecent, getWeeklyChallenge, puzzleTree, chapter} = await importTs(new URL('../src/ollb/api.ts', import.meta.url));
 const {readRoute, replayHash} = await importTs(new URL('../src/ollb/navigation.ts', import.meta.url));
 const {Overview} = await importTs(new URL('../src/ollb/Overview.tsx', import.meta.url));
 const {RecentUploads} = await importTs(new URL('../src/ollb/RecentUploads.tsx', import.meta.url));
+const {WeeklyChallenge} = await importTs(new URL('../src/ollb/WeeklyChallenge.tsx', import.meta.url));
 const {default: Detail} = await importTs(new URL('../src/ollb/Detail.tsx', import.meta.url));
 const {UserSolutionsProvider, useUserSolutions} = await importTs(new URL('../src/state/userSolutions.tsx', import.meta.url));
 
@@ -22,7 +23,7 @@ test('share links keep the record ID and only the initiating tab returns to the 
   assert.deepEqual(readRoute(link, null), {
     puzzleId: puzzle.id, recordId: 123, invalid: false, internal: false, view: 'detail',
   });
-  for (const ollb of ['overview', 'recent', 'detail']) {
+  for (const ollb of ['overview', 'recent', 'weekly', 'detail']) {
     assert.equal(readRoute(link, {ollb}).view, ollb);
     assert.equal(readRoute(link, {ollb}).internal, true);
   }
@@ -30,6 +31,9 @@ test('share links keep the record ID and only the initiating tab returns to the 
   assert.equal(readRoute('#/recent', null).view, 'recent');
   assert.equal(readRoute('#/recent', null).invalid, false);
   assert.equal(readRoute('#/recent?record=1', null).invalid, true);
+  assert.equal(readRoute('#/weekly', null).view, 'weekly');
+  assert.equal(readRoute('#/weekly', null).invalid, false);
+  assert.equal(readRoute('#/weekly?record=1', null).invalid, true);
   for (const query of ['record=0', 'record=1e2', 'record=9007199254740992', 'user=abc', 'record=1&record=2']) {
     assert.equal(readRoute('#/puzzle/P007?' + query, null).invalid, true);
   }
@@ -60,7 +64,7 @@ test('one request groups mixed chapters, preserves empty puzzles and links each 
   const dom = createDom(t);
   let target;
   await dom.render(h(Overview, {puzzles, onPlay: hash => {target = hash;}}));
-  assert.ok(dom.container.querySelector('a[href="#/recent"]'));
+  assert.equal(dom.container.querySelector('header a'), null);
   const tables = dom.container.querySelectorAll('table');
   assert.equal(tables.length, 2);
   const columns = table => [...table.querySelectorAll('thead th')].slice(1).map(cell => cell.textContent);
@@ -84,6 +88,7 @@ test('recent uploads link to the puzzle and replay and refresh only on request',
   const dom = createDom(t);
   let target;
   await dom.render(h(RecentUploads, {puzzles: [puzzle], onPlay: hash => {target = hash;}}));
+  assert.equal(dom.container.querySelector('header a'), null);
   const link = dom.container.querySelector('td a');
   assert.equal(fetch.mock.calls[0].arguments[0], '/api/ollb/records/history');
   assert.deepEqual([...dom.container.querySelectorAll('thead th')].map(th => th.textContent),
@@ -157,6 +162,86 @@ test('recent pages reject repeated records and mismatched cursors', async t => {
   await assert.rejects(getRecent([puzzle]), /Invalid recent/);
   page = {puzzle: null, records: [entry], nextBefore: 999};
   await assert.rejects(getRecent([puzzle]), /Invalid recent/);
+});
+
+const weekly = {
+  puzzleId: puzzle.id, order: 'ICGA', startsAt: 1798387200000, endsAt: 1798992000000,
+  round: 6765206, randomness: 'ab'.repeat(32),
+  rankings: [{rank: 1, id: 123, score}, {rank: 2, id: 43, score: {...score, I: 14, T: false}}],
+};
+
+test('weekly standings use server order, local puzzle metadata and shareable replay links', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(weekly));
+  const {container, render} = createDom(t);
+  const play = t.mock.fn();
+  await render(h(WeeklyChallenge, {puzzles: [puzzle], onPlay: play}));
+  assert.equal(fetch.mock.calls[0].arguments[0], '/api/ollb/challenges/weekly');
+  assert.equal(container.querySelector('a[href="#/puzzle/P030b"]').textContent, 'P030b · Life-Sensing Potion');
+  assert.deepEqual([...container.querySelectorAll('time')].map(el => Date.parse(el.dateTime)), [weekly.startsAt, weekly.endsAt]);
+  assert.deepEqual([...container.querySelectorAll('thead th')].map(th => th.textContent),
+    ['Rank', 'Score', 'Instructions', 'Cycles', 'Cost', 'Area']);
+  const rows = container.querySelectorAll('tbody tr');
+  assert.deepEqual([...rows[0].cells].map(td => td.textContent), ['1', '40g/77c/9a/13i/T', '13', '77', '40', '9']);
+  const link = rows[1].querySelector('a');
+  assert.equal(link.getAttribute('href'), '#/puzzle/P030b?record=43');
+  await act(async () => link.click());
+  assert.equal(play.mock.calls[0].arguments[0], link.hash);
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.mockImplementation(async () => Response.json({...weekly, rankings: []}));
+  await act(async () => container.querySelector('[aria-label="Refresh challenge"]').click());
+  assert.match(container.textContent, /No qualifying solutions/);
+  assert.ok(container.querySelector('a[href="#/puzzle/P030b"]'));
+});
+
+test('switching weeks and opting into plain-text authors never leaves a stale leaderboard', async t => {
+  const {container, render} = createDom(t);
+  const paths = [];
+  const pending = Promise.withResolvers();
+  const entry = {...weekly.rankings[0], author: '<b>test</b>'};
+  const production = {...puzzle, id: 'P076', type: 'production'};
+  const previous = {...weekly, puzzleId: production.id, order: 'TGCI', rankings: [entry]};
+  t.mock.method(globalThis, 'fetch', async (path, {signal}) => {
+    paths.push({path, signal});
+    if (paths.length === 1) return pending.promise;
+    if (paths.length === 2) return new Response(null, {status: 404});
+    if (paths.length === 3) return new Response(null, {status: 503, headers: {'Retry-After': '5'}});
+    return Response.json(previous);
+  });
+  await render(h(WeeklyChallenge, {puzzles: [puzzle, production]}));
+  const last = [...container.querySelectorAll('[role=radio]')].find(button => button.textContent === 'Last week');
+  await act(async () => last.click());
+  assert.equal(paths[0].signal.aborted, true);
+  await act(async () => pending.resolve(Response.json(weekly)));
+  assert.match(container.textContent, /No challenge last week/);
+  assert.equal(container.querySelector('table'), null);
+  const toggle = container.querySelector('[role=switch]');
+  await act(async () => toggle.click());
+  assert.match(container.textContent, /Retry in 5 seconds/);
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Retry').click());
+  assert.match(container.textContent, /Trackless only/);
+  assert.equal(container.querySelector('bdi').textContent, entry.author);
+  assert.equal(container.querySelector('tbody b'), null);
+  assert.deepEqual([...container.querySelectorAll('thead th')].map(th => th.textContent),
+    ['Rank', 'Score', 'Author', 'Cost', 'Cycles', 'Instructions']);
+  await act(async () => toggle.click());
+  assert.doesNotMatch(container.textContent, /<b>test/);
+  const url = '/api/ollb/challenges/weekly?week=previous';
+  assert.deepEqual(paths.slice(1).map(p => p.path), [url, url + '&showAuthor=true', url + '&showAuthor=true', url]);
+});
+
+test('weekly responses reject unknown puzzles, broken draws and invalid replay rows', async t => {
+  let payload;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(payload));
+  const first = weekly.rankings[0];
+  for (const override of [
+    {puzzleId: 'P999'}, {endsAt: weekly.startsAt}, {startsAt: 9e15}, {order: 'IIGA'}, {order: 'CGI'},
+    {order: 'TICGA'}, {round: 0}, {randomness: 'bad'}, {rankings: [{...first, rank: 0}]},
+    {rankings: [first, {...first, rank: 2}]}, {rankings: [{...first, id: 1.5}]},
+    {rankings: [{...first, score: {...score, C: -1}}]},
+  ]) {
+    payload = {...weekly, ...override};
+    await assert.rejects(getWeeklyChallenge([puzzle]), /Invalid OLLB/);
+  }
 });
 
 test('frontier includes non-winners and uses server categories and local proxy URLs', async t => {

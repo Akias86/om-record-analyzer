@@ -70,15 +70,17 @@ pnpm dev
 - 在侧栏选择解法文件夹或拖入多个 `.solution` 文件，浏览器会使用原榜的 `libverify.wasm` 批量验证。解法分榜保存在本机，可在单关的 Records 和 Pareto Chart 中比较和回放。清除 OLLB 的本地解法不会影响原榜。
 - 本地验证在首次通关（`@V`）时停止。对没有保存成绩的解法，验证器会在前 1,000 个周期内检查是否陷入无产出的循环。无法提前判定时仍最多模拟 150,000 个周期。重复导入达到周期上限的文件会跳过模拟，修改文件内容、清空本地解法或刷新页面后会重新验证。
 - 导入时跳过初始重叠的解法，按 G、C、A、I、T 五项成绩对比同关本地解法和 OLLB 当前前沿。绿色标记仅供投稿前参考。导入不会投稿，正式结果以 OLLB 服务器复验为准。
-- 在侧栏点击 **Submit frontier…**，按 OLLB 最新前沿筛选解法。核对勾选项并填写统一署名，每个解法可单独填写评论。只有点击最后的 **Submit** 才会发送勾选的原件和对应评论。入榜后，解法原件及其内嵌名称、评论都会公开，署名仅供榜单内部存档。
+- 在侧栏点击 **Submit frontier…**，按 OLLB 最新前沿筛选解法。核对勾选项并填写统一署名，每个解法可单独填写评论。只有点击最后的 **Submit** 才会发送勾选的原件和对应评论。入榜后，解法原件及其内嵌名称、评论都会公开。任何人都能查看周榜上的署名，请使用可公开的名字。
 - 分析器自动分批，每批最多 200 份、4 MiB。结果按解法列出，入榜和同分记录可直接打开回放。遇到收件状态不明的批次时，后续批次会停止发送。重试前请先检查 **Recent uploads**。
-- 在侧栏按合集、章节和关卡浏览，也可通过关卡名或编号搜索。窄屏下点击 Puzzles 展开。Records 沿用原榜的拖动列头排序和 T 列优先级，只显示 OLLB 提供的首次完成成绩。
-- 全榜概览一次请求 `GET /champions`。普通关、聚合物关显示 GC、GA、CG、CA、AG、AC、Sum 七列，成绩顺序为 G/C/A。生产关显示 GC、CG、IG、IC、Sum 五列，成绩顺序为 G/C/I。
-- 从概览打开 **Recent uploads**（`/llm/#/recent`），按入榜时间倒序查看全站所有曾入榜的解法及评论，包括已落榜的解法。每次加载 50 条，滚动到底部自动加载下一页。同批记录按 ID 倒序排列，时间按浏览器本地时区以 `yyyy/mm/dd hh:mm:ss`（24 小时制）显示。点击关卡名查看详情，点击成绩回放，关闭回放即可返回列表。点击刷新可回到最新记录。
-- 点击关卡名进入单关页，例如 `/llm/#/puzzle/P007`。Records 和 Pareto Chart 共用该关的当前前沿，包括没有获得类别冠军的解法。图中边界仅反映所选的两个坐标轴。
-- 点击成绩即可回放，复制地址栏中的链接即可分享，例如 `/llm/#/puzzle/P007?record=123`。解法落榜后，页面会通过历史接口核对关卡与记录 ID，仍可播放原件。
+- 在侧栏切换 **Overview**、**Recent uploads** 和 **Weekly challenge**。窄屏下点击 **Menu** 展开侧栏。也可按合集、章节浏览，或通过关卡名、编号搜索。
+- **Overview**（`/llm/#/`）通过一次 `GET /champions` 请求加载全榜概览。普通关、聚合物关显示 GC、GA、CG、CA、AG、AC、Sum 七列，成绩顺序为 G/C/A。生产关显示 GC、CG、IG、IC、Sum 五列，成绩顺序为 G/C/I。
+- **Recent uploads**（`/llm/#/recent`）按入榜时间倒序列出全站所有曾入榜的解法及评论，包括已落榜的解法。每次加载 50 条，滚动到底部自动加载下一页。同批记录按 ID 倒序排列，时间按浏览器本地时区以 `yyyy/mm/dd hh:mm:ss`（24 小时制）显示。点击刷新可回到最新记录。
+- **Weekly challenge**（`/llm/#/weekly`）可查看本周排名或上周最终排名，起止时间按本地时区显示。各指标从左到右依次比较，数值越小越好。开头的 `T` 表示仅限无轨解法。点击 **Draw details** 可查看 drand 轮次和随机数。**Show authors** 默认关闭，开启后可查看未经身份验证的署名。
+- 照常投稿即可参赛。当周挑战关卡中，每份符合条件且在当周获得 `SUCCESS` 的解法单独排名，退出前沿后仍保留周榜资格。每周从北京时间周一 00:00 开始，参赛资格以入榜时间为准，请预留验证时间。
+- 点击关卡名进入单关页，例如 `/llm/#/puzzle/P007`。Records 和 Pareto Chart 共用该关的当前前沿，包括没有获得类别冠军的解法。Records 沿用原榜的拖动列头排序和 T 列优先级，只显示首次通关成绩。图中边界仅反映所选的两个坐标轴。
+- 点击成绩即可回放，复制地址栏中的链接即可分享，例如 `/llm/#/puzzle/P007?record=123`。关闭回放后返回原列表。解法落榜后，页面会通过历史接口核对关卡与记录 ID，仍可播放原件。
 
-分析器将榜单查询和 `POST /api/ollb/submissions` 投稿请求转发到 `OLLB_API`。上线时先发布支持 `/records/history`（可选参数 `puzzle_id`）、`/champions` 和关卡分组的 [OLLB 服务](https://github.com/Akias86/om-llm-leaderboard)。
+分析器将榜单查询和 `POST /api/ollb/submissions` 投稿请求转发到 `OLLB_API`。上线时先发布支持关卡分组、`/records/history`（可选参数 `puzzle_id`）、`/champions` 和 `/challenges/weekly` 的 [OLLB 服务](https://github.com/Akias86/om-llm-leaderboard)。周榜代理 `GET /api/ollb/challenges/weekly` 仅接受 `week=current|previous` 和 `showAuthor=true|false` 两个可选参数，每个参数最多出现一次。
 
 在分析器中运行 `npm run dev`，打开 Vite 输出地址下的 `/llm/`，**开发模式默认连接线上榜单，确认投稿也会正式发布。**配置了 `HTTPS_PROXY` 或 `HTTP_PROXY` 时，Vite 通过 Node 转发到 HTTPS 上游，以便使用代理。要联调本地后端，在 OLLB 仓库运行 `npm run dev`，再在分析器的 `.dev.vars` 中设置 `OLLB_API=http://127.0.0.1:8787` 并重启 Vite。
 
