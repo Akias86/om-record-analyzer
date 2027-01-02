@@ -15,9 +15,10 @@ import { analyzerTheme } from '../themes'
 import { ThemeModeContext, type ThemeMode } from '../state/themeMode'
 import { loadSetting, saveSetting } from '../lib/settings'
 import { puzzleHash } from '../lib/routes'
+import { LLM_BOARD, llmPages, localReplayTitle, useLeaderboardTitle } from '../lib/labels'
 import { chapter, getChampions, getFrontier, getPastRecord, getPuzzles, puzzleTree, type Puzzle } from './api'
 import { readRoute } from './navigation'
-import { useRequest } from './useRequest'
+import { useRequest } from '../state/useRequest'
 import { Overview } from './Overview'
 import { RecentUploads } from './RecentUploads'
 import { WeeklyChallenge } from './WeeklyChallenge'
@@ -100,7 +101,7 @@ export default function OllbApp() {
   const record = current ?? past.data
   const playing = useMemo<Replay | null>(() => {
     if (local && puzzle?.id === local.puzzleId) return {
-      puzzleId: puzzle.id, puzzleName: puzzle.name, title: `${local.solutionName ?? '(unnamed)'} · ${local.fullScore}`,
+      puzzleId: puzzle.id, puzzleName: puzzle.name, title: localReplayTitle(local),
       solutionUrl: null, solutionKey: local.solutionKey, fileName: local.fileName,
     }
     if (!record) return null
@@ -113,12 +114,9 @@ export default function OllbApp() {
   const [previous, setPrevious] = useState<Replay | null>(null)
   useEffect(() => { if (playing) setPrevious(playing) }, [playing])
   const viewer = playing ?? previous
-  useEffect(() => {
-    const title = puzzle?.name ?? (view === 'recent' ? 'Recent uploads' : view === 'weekly' ? 'Weekly challenge' : null)
-    document.title = title ? `${title} · OLLB` : 'OM LLM Leaderboard'
-  }, [puzzle, view])
-
   const invalidLink = invalid || (puzzleId && puzzles && !puzzle)
+  const pageTitle = puzzle?.name ?? (view === 'detail' ? puzzleId : llmPages[view])
+  useLeaderboardTitle(LLM_BOARD, invalidLink ? 'Invalid leaderboard link' : pageTitle)
   const failure = index.error ? index : view === 'detail' && frontier.error ? frontier : null
   const replayError = frontier.error ? frontier : past.error ? past : null
   const selected = view === 'detail' ? puzzle : undefined
@@ -132,7 +130,7 @@ export default function OllbApp() {
   )
   // Keep the memoized overview's props stable when toggling the drawer.
   const menu = useMemo(() => narrow && (
-    <Button label="Menu" variant="secondary" size="sm" icon={<Menu size={14} />}
+    <Button label="Open navigation" variant="secondary" size="sm" icon={<Menu size={14} />}
       isIconOnly={compactMenu} onClick={() => setMenuOpen(true)} />
   ), [narrow, compactMenu])
   return (
@@ -145,7 +143,7 @@ export default function OllbApp() {
           <AppShell height="fill" variant="surface" contentPadding={0} sideNav={narrow ? undefined : sidebar}>
             {invalidLink || failure ? (
               <VStack height="100%" align="center" justify="center" gap={3}>
-                <EmptyState title={invalidLink ? 'Invalid OLLB link' : 'Could not load leaderboard'}
+                <EmptyState title={invalidLink ? 'Invalid leaderboard link' : view === 'detail' ? 'Could not load records' : 'Could not load leaderboard'}
                   description={failure?.error} actions={failure && <Button label="Retry" onClick={failure.retry} />} />
                 {menu}
               </VStack>
@@ -159,11 +157,11 @@ export default function OllbApp() {
               <Detail menu={menu} puzzle={puzzle} records={frontier.data ?? []} loading={!frontier.data}
                 onPlay={play} onPlayUserSolution={setLocal} playbackOpen={!!playing} />
             ) : (
-              <VStack height="100%" justify="center" align="center"><Spinner label="Loading leaderboard..." /></VStack>
+              <VStack height="100%" justify="center" align="center"><Spinner label="Loading leaderboard…" /></VStack>
             )}
           </AppShell>
           {narrow && (
-            <Drawer label="Menu" side="start" width={296} padding={0} isOpen={menuOpen} onOpenChange={setMenuOpen}>
+            <Drawer label="Navigation" side="start" width={296} padding={0} isOpen={menuOpen} onOpenChange={setMenuOpen}>
               {sidebar}
             </Drawer>
           )}
@@ -180,8 +178,8 @@ export default function OllbApp() {
         {recordId && !invalidLink && !failure && !playing && (
           <aside className="ollb-notice">
             <Banner status={replayError || past.data === null ? 'error' : 'info'}
-              title={replayError ? 'Could not load replay' : past.data === null ? 'Invalid replay link' : 'Loading replay...'}
-              isDismissable dismissLabel="Close" onDismiss={close}
+              title={replayError ? 'Could not load replay' : past.data === null ? 'Replay unavailable' : 'Loading replay…'}
+              isDismissable dismissLabel="Dismiss" onDismiss={close}
               endContent={replayError && <Button size="sm" label="Retry" onClick={replayError.retry} />} />
           </aside>
         )}

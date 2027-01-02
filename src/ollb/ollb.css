@@ -310,17 +310,6 @@
 }
 
 @media (max-width: 36rem) {
-  .ollb-content .app-header-actions {
-    width: 100%;
-    order: -1;
-    justify-content: space-between;
-    gap: var(--spacing-0-5);
-  }
-
-  .ollb-content .app-page-title {
-    flex-basis: auto;
-  }
-
   .ollb-grid th strong {
     max-width: 6rem;
   }

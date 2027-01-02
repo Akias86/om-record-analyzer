@@ -48,31 +48,20 @@ function geq(n: number | null | undefined): string {
   return `\u2265 ${fmtNum(n)}`
 }
 
+function basicCells(basic: VerifyPartial['basic']): DetailCell[] {
+  return [
+    { label: 'Cost', value: fmtNum(basic?.cost) },
+    { label: 'Instructions', value: fmtNum(basic?.instructions) },
+    { label: 'Trackless', value: fmtBool(basic?.trackless) },
+    { label: 'Overlap', value: fmtBool(basic?.overlap) },
+  ]
+}
+
 function buildFinalSections(result: VerifySolutionResult, partial: VerifyPartial | null): DetailSection[] {
   const score = result.score
   const type = result.puzzleType
   const tracked = trackedGeometry(type ?? undefined)
   const production = type === 'PRODUCTION'
-
-  const basicFromScore = score != null
-  const basic: DetailCell[] = [
-    {
-      label: 'Cost',
-      value: basicFromScore ? String(score.cost) : partial?.basic ? String(partial.basic.cost) : '-',
-    },
-    {
-      label: 'Instructions',
-      value: basicFromScore ? String(score.instructions) : partial?.basic ? String(partial.basic.instructions) : '-',
-    },
-    {
-      label: 'Trackless',
-      value: basicFromScore ? fmtBool(score.trackless) : partial?.basic ? fmtBool(partial.basic.trackless) : '-',
-    },
-    {
-      label: 'Overlap',
-      value: basicFromScore ? fmtBool(score.overlap) : partial?.basic ? fmtBool(partial.basic.overlap) : '-',
-    },
-  ]
 
   const victory: DetailCell[] = []
   if (score) {
@@ -169,7 +158,7 @@ function buildFinalSections(result: VerifySolutionResult, partial: VerifyPartial
   ]
 
   return [
-    { title: 'Basic', cells: basic },
+    { title: 'Basic', cells: basicCells(score ?? partial?.basic ?? null) },
     { title: '@V', cells: victory },
     { title: '@\u221E', cells: infinity },
     { title: 'Simulation', cells: sim },
@@ -182,15 +171,6 @@ function buildLiveSections(partial: VerifyPartial, type: string | null): DetailS
   const basic = partial.basic
   const victory = partial.victory
   const streaming = partial.phase === 'passed'
-
-  const basicCells: DetailCell[] = basic
-    ? [
-        { label: 'Cost', value: String(basic.cost) },
-        { label: 'Instructions', value: String(basic.instructions) },
-        { label: 'Trackless', value: fmtBool(basic.trackless) },
-        { label: 'Overlap', value: fmtBool(basic.overlap) },
-      ]
-    : ['Cost', 'Instructions', 'Trackless', 'Overlap'].map((label) => ({ label, value: '-' }))
 
   const victoryCells: DetailCell[] = []
   const vCycles = victory?.cycles ?? null
@@ -237,7 +217,7 @@ function buildLiveSections(partial: VerifyPartial, type: string | null): DetailS
   ]
 
   return [
-    { title: 'Basic', cells: basicCells },
+    { title: 'Basic', cells: basicCells(basic) },
     { title: '@V', cells: victoryCells },
     { title: '@\u221E', cells: infinityCells, live: streaming },
     { title: 'Simulation', live: streaming, cells: simCells },

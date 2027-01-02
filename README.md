@@ -8,9 +8,9 @@ A web tool for analyzing **Opus Magnum** (a Zachtronics puzzle game) records. It
 
 - **Pareto Frontier Visualization** — interactive 2D scatter plots comparing any two metrics (cost, cycles, area, instructions, height, width, bounding hex, rate, and their `@∞` variants) for a selected puzzle. Supports log/linear scales, drag-to-zoom, overlap/trackless/looping filters, and multi-manifold frontier computation. Settings are grouped in a collapsible left panel, opening as an overlay when chart space is limited.
 - **Records Sorting** — independent O → T → L flag priority ahead of the numeric metric chain. T and L default off and cycle through true-first, false-first, then off; settings persist across reloads.
-- **Local Solution Verification** — upload `.solution` files (exported Opus Magnum saves) and verify them entirely in the browser via a compiled WebAssembly engine. Scores are computed locally — no server-side simulation.
-- **Frontier Detection** — your verified solutions are overlaid on the leaderboard chart and classified as "on frontier" (green) or "off frontier" (red). After upload, the sidebar lists exactly which of your solutions reached the Pareto frontier, across which manifolds.
-- **Batch Verification Page** — a dedicated `#/validator` route for dropping a folder of `.solution` files and verifying them all at once with a pass/fail/skip table.
+- **Local solution verification** — choose **Import .solution folder** (**Import .solution files** on iOS) to verify Opus Magnum saves in your browser using WebAssembly.
+- **Frontier detection** — the Pareto chart marks your verified solutions in green on the frontier and red off it. After import, the sidebar lists the solutions that reached the frontier and their manifolds.
+- **Solution validator** — drop a folder of `.solution` files at `#/validator` to verify them all at once and see which passed, failed or were skipped.
 - **Solution Playback** — The embedded [Opus Magnum Web Player](https://om-player.pages.dev/) loads on first use and stays available between records. Play, pause, step by cycle, change speed, download solutions or open the independent omclone **Preview**. When the solution or WebGL 2 is unavailable, the viewer falls back to the recorded GIF or video if available.
 - **API Proxy** — a Cloudflare Worker proxies requests to the leaderboard API (`zlbb.faendir.com`), avoiding CORS and keeping the API base configurable.
 
@@ -18,7 +18,7 @@ A web tool for analyzing **Opus Magnum** (a Zachtronics puzzle game) records. It
 
 The current leaderboard schema uses `{ level, value }` for `areaINF`, `heightINF`, `widthINF`, and `boundingHexINF`. Growth rates are displayed with prime marks. Pareto axes keep the existing `value × 100000^level` numeric projection for all four `@∞` fields, with decimal ticks and sub-unit log domains. `looping` is independent of `rate`: steady-state solutions can have @∞ scores without being Looping.
 
-Old saved scores retain finite measurements, but their new Looping status and previously unmeasured growth rates are unknown. Re-upload those `.solution` files to recalculate them; identical files from the old score version are not skipped as duplicates. Score version 3 also fixes post-win collisions incorrectly leaving L unknown when progress callbacks drain the verifier error. Confirmed post-win collisions mean `looping: false`; a genuine cycle-limit stop can still leave L unknown. Unknown L values are never reused by upload deduplication.
+Old saved scores retain finite measurements, but their new Looping status and previously unmeasured growth rates are unknown. Import those `.solution` files again to recalculate them. Identical files from the old score version are not skipped as duplicates. Score version 3 also fixes post-win collisions incorrectly leaving L unknown when progress callbacks drain the verifier error. Confirmed post-win collisions mean `looping: false`. A genuine cycle-limit stop can still leave L unknown. Import deduplication never reuses unknown L values.
 
 The bundled verifier is built from the [Akias86/omsim fork](https://github.com/Akias86/omsim), using the checkout with incremental simulation and collision controls (currently the `extension` branch). Those interfaces are already provided by the fork; no additional patch is needed in this project.
 
@@ -47,7 +47,7 @@ Browser SPA ── /api/om/* ──▶ Cloudflare Worker ──▶ zlbb.faendir.
 - **Routing** — lightweight hash-based: `#/puzzle/:id` opens a puzzle; `#/validator` opens the batch verifier. Playing from either the records table or chart updates the URL to `#/puzzle/:id?record=:recordId`. Sharing or reloading it automatically opens the player and plays from the beginning, independent of the current view or filters. Closing clears the playback parameter; browser back/forward also synchronizes playback. Legacy records without IDs use a `solution` or `gif` parameter instead.
 - **Verification pipeline** — `verifyBatch` orchestrates: prefetch all unique puzzle bytes (in-memory cached) → dispatch solution bytes to a Web Worker pool (2–4 workers, sharing one compiled WASM module) → collect results with progress callbacks. Workers receive solution buffers as transferables (zero-copy). Main-thread fallback if workers are unavailable.
 - **Frontier computation** — `computeUserFrontierByManifold` merges leaderboard scores with user scores, computes the non-dominated set per manifold, and marks user solutions that reach the frontier **without being equal to any leaderboard record** (i.e. truly new frontier points, not ties).
-- **Caching** — API responses are cached in `localStorage` (1-day TTL). User solutions and frontier summaries are also persisted, so the frontier list survives page reloads.
+- **Caching** — The community sidebar and puzzle details share one directory, cached in `localStorage` for one day. The puzzle view requests fresh records. Batch checks can use the Worker cache. User solutions and frontier summaries survive page reloads.
 
 ## Prerequisites
 
@@ -65,19 +65,19 @@ Open the local dev server (Vite prints the URL). The dev server also runs the Cl
 
 ## OLLB
 
-Open `/llm/` directly for the Opus Magnum LLM Leaderboard. The community board and validator keep their existing routes. OLLB reads the initial theme preference and saves its own settings separately.
+Open **LLM leaderboard** from the **Community leaderboard** sidebar or visit `/llm/` directly. OLLB reads the initial theme preference and saves its own settings separately.
 
-- Choose a folder or drop multiple `.solution` files in the sidebar to verify them locally with the community board's `libverify.wasm`. Compare and replay them in Records and Pareto Chart. Each board stores its own local solutions, so clearing OLLB leaves the community board's files intact.
+- Choose a folder or drop multiple `.solution` files in the sidebar to verify them locally with the community board's `libverify.wasm`. Compare and replay them in **Records** and **Pareto chart**. Each board stores its own local solutions, so clearing OLLB leaves the community board's files intact.
 - Local verification stops at first victory (`@V`). For saves without a recorded score, it checks for repeating states with no products in the first 1,000 cycles. Other saves can still run up to 150,000 cycles. Reimporting a file that reached this limit skips the simulation until the file changes, you clear the local solutions or you reload the page.
 - OLLB excludes solutions with initial overlap and compares G, C, A, I and T against other local solutions and the current puzzle frontier. Green markers are estimates. Importing files does not submit them. The server verifies official submissions independently.
 - Choose **Submit frontier…** in the sidebar to check the latest OLLB standings. Enter one author for the batch and an optional comment for each solution. The final **Submit** button sends only the selected files and their comments. Accepted originals, including embedded names, and comments become public. Anyone can view author names on the weekly leaderboard, so choose a name you can share.
 - The analyzer sends batches of up to 200 files and 4 MiB each. Check each result. Published and matching scores link to the corresponding replay. If a batch is unconfirmed, further batches stop. Check **Recent uploads** before retrying.
-- Use the sidebar to switch between **Overview**, **Recent uploads** and **Weekly challenge**. On narrow screens, open **Menu**. You can also browse by collection and chapter or search for a puzzle by name or ID.
+- Use the sidebar to switch between **Overview**, **Recent uploads** and **Weekly challenge**. On narrow screens, use **Open navigation** (the menu icon). You can also browse by collection and chapter or search for a puzzle by name or ID.
 - **Overview** (`/llm/#/`) requests `GET /champions` once. Normal and polymer puzzles show GC, GA, CG, CA, AG, AC and Sum in G/C/A order. Production shows GC, CG, IG, IC and Sum in G/C/I order.
 - **Recent uploads** (`/llm/#/recent`) lists published records and comments across all puzzles, newest first, including records that have left the frontier. Scroll to the bottom to load the next 50 records. Publication times use your local time zone and the 24-hour format `yyyy/mm/dd hh:mm:ss`. Records in the same batch appear in descending ID order. Use Refresh to return to the newest records.
 - **Weekly challenge** (`/llm/#/weekly`) shows this week's standings or last week's final rankings. Times are local. Read the metrics from left to right, lowest first. A leading `T` requires a trackless solution. **Draw details** shows the drand round and randomness. **Show authors** is off by default and displays unverified credits when enabled.
 - Submit as usual to enter. Each qualifying solution for the selected puzzle that earns `SUCCESS` during the week ranks separately and stays ranked even if it leaves the frontier. The week starts Monday at 00:00 Beijing time (UTC+8). Publication time determines eligibility, so leave time for verification.
-- Select a puzzle name for Records and Pareto Chart, for example `/llm/#/puzzle/P007`. The views share one current frontier, including solutions without category wins. Records uses the same draggable column order and T priority as the community board, with first-victory scores only. The chart boundary is the projection on the selected axes.
+- Select a puzzle name for **Records** and **Pareto chart**, for example `/llm/#/puzzle/P007`. The views share one current frontier, including solutions without category wins. Records uses the same draggable column order and T priority as the community board, with first-victory scores only. The chart boundary is the projection on the selected axes.
 - Click a score to play it and copy the replay URL to share it, for example `/llm/#/puzzle/P007?record=123`. Close the replay to return to the list. If a record leaves the frontier, the link retrieves the original by checking the exact puzzle and record ID against history.
 
 The analyzer proxies leaderboard reads and `POST /api/ollb/submissions` to `OLLB_API`. Before deploying this app, publish the [OLLB API](https://github.com/Akias86/om-llm-leaderboard) with puzzle groups, `/records/history` (optional `puzzle_id`), `/champions` and `/challenges/weekly`. The weekly proxy (`GET /api/ollb/challenges/weekly`) accepts only the optional parameters `week=current|previous` and `showAuthor=true|false`, each at most once.
@@ -106,11 +106,11 @@ The first playback fetches `/api/config`. This uncached endpoint exposes only th
 
 ### Local solution playback
 
-Click an uploaded solution's table row, chart point, or name in the chart's local-solution list to play it. Overlapping chart points include both leaderboard and local solutions in the selection dialog. Local playback uses the same controls, Download (original filename), and Preview buttons; no GitHub author lookup is made. If the simulator is unavailable, local solutions have no recorded GIF/video fallback, so the dialog shows the error while keeping Download and Preview available.
+Select an imported solution's table row, chart point or name under **Your solutions** to play it. Overlapping chart points include both leaderboard and local solutions in the selection dialog. Local playback uses the same controls, Download (original filename) and Preview buttons. It skips the GitHub author lookup. If the simulator is unavailable, local solutions have no recorded GIF/video fallback, so the dialog shows the error while keeping Download and Preview available.
 
-The app saves each verified score and its original file together in **this browser's IndexedDB**. Existing scores migrate on first use and keep their replay links. Re-upload old score-only records to restore their files. If a save fails, the solution stays available in the current tab and the app shows a warning. Clear removes both scores and files.
+The app saves each verified score and its original file together in **this browser's IndexedDB**. Existing scores migrate on first use and keep their replay links. For older records with only a score, import the original file again to restore playback. If a save fails, the solution stays available in the current tab and the app shows a warning. Clear removes both scores and files.
 
-Local playback uses `#/puzzle/:id?user=:localRecordId` and restores after reload in the same browser. The URL contains no file bytes or storage keys and does **not** share the solution with another browser/device. Opening it without the matching local data asks for a re-upload. Files are not uploaded to the leaderboard or Worker; playback transfers them to the configured simulator iframe, and Preview sends them to the selected preview window.
+Local playback uses `#/puzzle/:id?user=:localRecordId` and restores after reload in the same browser. The URL contains no file bytes or storage keys and does **not** share the solution with another browser/device. If local data is missing, the app asks you to import the file again. Local playback sends no files to the leaderboard or Worker. It transfers them to the configured simulator iframe, and Preview sends them to the selected preview window.
 
 ## Scripts
 
@@ -142,9 +142,9 @@ om-record-analyzer/
 │   ├── App.tsx              Hash-based router
 │   ├── api/om.ts            API client + localStorage cache layer
 │   ├── components/
-│   │   ├── Sidebar.tsx      Puzzle tree, upload UI, frontier results list
+│   │   ├── Sidebar.tsx      Puzzle tree, import UI, frontier results list
 │   │   └── ParetoChart.tsx  Main chart: scatter, Pareto overlay, zoom, user points
-│   ├── state/userSolutions.tsx   Context: user uploads + frontier summary
+│   ├── state/userSolutions.tsx   Context: local imports + frontier summary
 │   ├── lib/
 │   │   ├── manifold.ts      Manifold definitions + Pareto frontier algorithms
 │   │   ├── userFrontier.ts  Shared frontier computation + batch summarization
@@ -168,7 +168,7 @@ om-record-analyzer/
 ## Notes
 
 - Solution verification runs entirely client-side. The WASM binary (~180 KB) is compiled once on the main thread and the compiled `WebAssembly.Module` is shared with each worker, which only performs a cheap instantiation/link step.
-- The upload summary uses the Worker’s leaderboard cache. Opening a puzzle fetches fresh leaderboard data and updates its frontier in the sidebar.
+- The import summary uses the Worker’s leaderboard cache. Opening a puzzle fetches fresh leaderboard data and updates its frontier in the sidebar.
 - `tests/` covers the embedded player client/protocol, Worker runtime configuration, scores, chart controls/axes and the bundled WASM verifier with Node.js's built-in test runner. `src/test/` holds the runtime batch-verifier page, not automated tests.
 
 ## Thanks

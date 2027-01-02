@@ -2,6 +2,7 @@ import { memo, type CSSProperties, type ReactNode } from 'react'
 import { HStack, VStack } from '@astryxdesign/core/Layout'
 import { Heading, Text } from '@astryxdesign/core/Text'
 import { puzzleHash } from '../lib/routes'
+import { LLM_BOARD, llmPages } from '../lib/labels'
 import { PageHeader } from '../components/PuzzleWorkspace'
 import { chapter, columns, scoreText, type OverviewPuzzle } from './api'
 import { followReplay, replayHash } from './navigation'
@@ -64,7 +65,7 @@ export const Overview = memo(function Overview({ puzzles, onPlay, menu }: Props 
   const groups = Map.groupBy(puzzles, chapter)
   return (
     <section className="app-content ollb-content">
-      <PageHeader title="Overview" subtitle="Opus Magnum LLM Leaderboard" actions={menu} />
+      <PageHeader title={llmPages.overview} subtitle={LLM_BOARD} actions={menu} />
       <section className="app-workspace-body">
         <VStack gap={4} height="100%" isScrollable className="ollb-overview">
           {Array.from(groups, ([title, group]) => (

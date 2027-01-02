@@ -13,12 +13,13 @@ import { ThemeModeSwitch } from './components/ThemeModeSwitch'
 import Sidebar from './components/Sidebar'
 import { PuzzleWorkspace } from './components/PuzzleWorkspace'
 import { usePuzzleView } from './state/usePuzzleView'
-import { fetchPuzzleDetail } from './api/om'
-import type { OmPuzzleDetail } from './api/om'
+import { getPuzzleMeta } from './api/om'
+import { useRequest } from './state/useRequest'
 import { UserSolutionsProvider, useUserSolutions } from './state/userSolutions'
 import type { UserSolutionRecord } from './state/userSolutions'
 import { usePuzzleRecords } from './state/usePuzzleRecords'
 import { loadSetting, saveSetting } from './lib/settings'
+import { COMMUNITY_BOARD, VALIDATOR, localReplayTitle, useLeaderboardTitle } from './lib/labels'
 import { findPlaybackRecord, findUserPlaybackRecord, parseHash, puzzleHash, recordPlaybackTarget } from './lib/routes'
 import type { PlaybackTarget, Route } from './lib/routes'
 import type { OmRecordDTO } from './types'
@@ -31,7 +32,7 @@ const GifViewer = lazy(() => import('./components/pareto/GifViewer').then(m => (
 
 const lazyFallback = (
   <div className="app-lazy-wrap">
-    <Spinner size="lg" label="Loading..." />
+    <Spinner size="lg" label="Loading…" />
   </div>
 )
 
@@ -131,11 +132,10 @@ interface MainAppProps {
 }
 
 function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserSolution, onClosePlayback }: MainAppProps) {
-  const [detail, setDetail] = useState<OmPuzzleDetail | null>(null)
-  const [expandCollectionId, setExpandCollectionId] = useState<string | null>(null)
-  const [expandGroupId, setExpandGroupId] = useState<string | null>(null)
+  const loadDetail = useMemo(() => puzzleId ? () => getPuzzleMeta(puzzleId) : null, [puzzleId])
+  const { data: detail } = useRequest(loadDetail)
   const tabs = usePuzzleView('om-app:view')
-  const shared = usePuzzleRecords(puzzleId, detail?.id === puzzleId ? detail?.type : undefined)
+  const shared = usePuzzleRecords(puzzleId, detail?.type)
   const { records: userRecords, recordsLoaded } = useUserSolutions()
   const playbackReady = playback?.kind === 'user' ? recordsLoaded : (shared.recordsReady && !shared.loading && !shared.error)
   const playingRecord = playbackReady && puzzleId && playback
@@ -146,12 +146,12 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
     if (playingUser?.solutionKey) {
       return {
         url: null,
-        title: playingUser.solutionName ?? playingUser.fileName ?? '(unnamed)',
+        title: localReplayTitle(playingUser),
         solutionUrl: null,
         solutionKey: playingUser.solutionKey,
         fileName: playingUser.fileName,
         puzzleId: playingUser.puzzleId,
-        puzzleName: detail?.id === playingUser.puzzleId ? detail.displayName : playingUser.puzzleId,
+        puzzleName: detail?.displayName ?? playingUser.puzzleId,
       }
     }
     if (playingRecord && (playingRecord.gif || playingRecord.solution)) {
@@ -173,27 +173,8 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
   }, [activePlayback])
   const playbackView = activePlayback ?? lastPlayback
 
-  useEffect(() => {
-    if (!puzzleId) {
-      setDetail(null)
-      setExpandCollectionId(null)
-      setExpandGroupId(null)
-      return
-    }
-    let cancelled = false
-    setDetail(null)
-    fetchPuzzleDetail(puzzleId)
-      .then((d) => {
-        if (cancelled) return
-        setDetail(d)
-        setExpandCollectionId(d.group.collection.id)
-        setExpandGroupId(d.group.id)
-      })
-      .catch(() => { if (!cancelled) setDetail(null) })
-    return () => { cancelled = true }
-  }, [puzzleId])
-
   const title = detail?.displayName ?? puzzleId ?? ''
+  useLeaderboardTitle(COMMUNITY_BOARD, title)
   const puzzleType = detail?.type ?? shared.puzzleType ?? undefined
 
   return (
@@ -206,8 +187,8 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
           <Sidebar
             selectedPuzzleId={puzzleId}
             onSelectPuzzle={onSelectPuzzle}
-            expandCollectionId={expandCollectionId}
-            expandGroupId={expandGroupId}
+            expandCollectionId={detail?.group.collection.id}
+            expandGroupId={detail?.group.id}
           />
         }
       >
@@ -217,7 +198,7 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
             title={title}
             subtitle={detail ? `${detail.group.collection.displayName} · ${detail.group.displayName}` : undefined}
             puzzleType={puzzleType}
-            actions={<Button variant="secondary" size="sm" href="#/validator" icon={<ShieldCheck size={14} />} label="Validator" />}
+            actions={<Button variant="secondary" size="sm" href="#/validator" icon={<ShieldCheck size={14} />} label={VALIDATOR} />}
             shared={shared}
             tabs={tabs}
             onPlayRecord={onPlayRecord}
@@ -235,7 +216,7 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
                   }
                   description={
                     playback.kind === 'user'
-                      ? 'This local solution file is unavailable in this browser. Re-upload the .solution file to play it.'
+                      ? 'Import the .solution file again in this browser to play it.'
                       : 'This record is unavailable or has no replay.'
                   }
                   isDismissable
@@ -255,13 +236,13 @@ function MainApp({ puzzleId, playback, onSelectPuzzle, onPlayRecord, onPlayUserS
                 headingLevel={1}
                 icon={<FlaskConical size={40} strokeWidth={1.6} />}
                 title="Select an Opus Magnum puzzle"
-                description="Browse campaigns, journal chapters, and tournaments in the sidebar to inspect leaderboard records, custom categories, and multi-dimensional Pareto frontiers."
+                description="Choose a puzzle in the sidebar to view records, compare solutions on the Pareto chart or manage custom categories."
                 actions={
                   <Button
                     variant="primary"
                     href="#/validator"
                     icon={<ShieldCheck size={16} />}
-                    label="Open Solution Validator"
+                    label={VALIDATOR}
                   />
                 }
               />

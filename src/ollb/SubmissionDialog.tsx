@@ -11,11 +11,12 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { VStack } from '@astryxdesign/core/VStack'
 import { useMediaQuery } from '@astryxdesign/core/hooks'
 import { summarizeUserFrontierPuzzles } from '../lib/userFrontier'
+import { LLM_BOARD, localSolutionName } from '../lib/labels'
 import { useUserSolutions } from '../state/userSolutions'
 import type { Puzzle } from './api'
 import { replayHash } from './navigation'
 import { commentError, submitFrontier, type SubmissionResult } from './submissions'
-import { useRequest } from './useRequest'
+import { useRequest } from '../state/useRequest'
 
 interface Props {
   puzzles: Puzzle[]
@@ -77,8 +78,8 @@ export default function SubmissionDialog({ puzzles, onClose, onSubmitted }: Prop
     const replies = new Map<string, SubmissionResult>()
     setResults(new Map())
     try {
-      await submitFrontier(selected, author, comments, (record, result) => {
-        replies.set(record.id, result)
+      await submitFrontier(selected, author, comments, batch => {
+        for (const [record, result] of batch) replies.set(record.id, result)
         setResults(new Map(replies))
       })
     } catch {
@@ -103,7 +104,7 @@ export default function SubmissionDialog({ puzzles, onClose, onSubmitted }: Prop
   const visible = results ? selected : rows
   return (
     <Dialog isOpen onOpenChange={close} purpose={sending ? 'required' : 'form'} width={740} maxHeight="90dvh">
-      <DialogHeader title={results ? sending ? 'Submitting to OLLB' : 'Submission results' : 'Submit to OLLB'}
+      <DialogHeader title={results ? sending ? `Submitting to the ${LLM_BOARD}` : 'Submission results' : `Submit to the ${LLM_BOARD}`}
         onOpenChange={sending ? undefined : close} />
       <VStack gap={3} padding={4} minHeight={0} isScrollable>
         {!data && !error && <Spinner label="Checking the latest frontier…" />}
@@ -161,7 +162,7 @@ export default function SubmissionDialog({ puzzles, onClose, onSubmitted }: Prop
                           }} />
                       </TableCell>}
                       <TableCell>
-                        <Text weight="medium" size="sm" display="block">{row.puzzleId} · {row.solutionName || row.fileName || 'Untitled'}</Text>
+                        <Text weight="medium" size="sm" display="block">{row.puzzleId} · {localSolutionName(row)}</Text>
                         {narrow && <VStack gap={1}>
                           <Text type="code" size="xsm">{row.fullScore}</Text>
                           {field}
@@ -181,7 +182,7 @@ export default function SubmissionDialog({ puzzles, onClose, onSubmitted }: Prop
           {!sending && <Button label={results || !rows.length ? 'Close' : 'Cancel'} onClick={close} />}
           {!results && rows.length > 0 && <Button variant="primary" isDisabled={!ready} onClick={send}
             label={`Submit ${selected.length} solution${selected.length === 1 ? '' : 's'}`} />}
-          {sending && <Spinner label="Waiting for OLLB…" />}
+          {sending && <Spinner label={`Waiting for the ${LLM_BOARD}…`} />}
         </HStack>
       </VStack>
     </Dialog>

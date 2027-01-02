@@ -97,15 +97,16 @@ test('OLLB sidebar links stay available during loading and select only the activ
   }
 });
 
-test('OLLB reuses the local upload footer with its supplied puzzle tree and no community requests', async t => {
+test('OLLB reuses the local import footer with its supplied puzzle tree and no community requests', async t => {
   const {container, window, render} = createDom(t);
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([]));
   const scroll = t.mock.method(window.HTMLElement.prototype, 'scrollIntoView', () => {});
   const clicks = [];
   const props = {...selected, onSelectPuzzle: id => clicks.push(id)};
   await render(h(UserSolutionsProvider, {ollb: []},
-    h(PuzzleSidebar, {...props, tree, ollb: true, footer: h(SolutionUpload, props)})));
-  assert.match(container.textContent, /OM Record AnalyzerOpus Magnum LLM Leaderboard/);
+    h(PuzzleSidebar, {...props, tree, ollb: true, footer: h(SolutionUpload, {...props, onSubmitFrontier: assert.fail})})));
+  assert.match(container.textContent, /OM Record AnalyzerLLM leaderboard/);
+  assert.equal(container.querySelector('.sidebar-upload-panel button').textContent, 'Import .solution folder');
   assert.ok(container.querySelector('.sidebar-upload-panel input[type=file]'));
   assert.equal(container.querySelector('a[href="#/validator"]'), null);
   assert.equal(container.querySelector('a[href="/llm/"]'), null);
@@ -131,15 +132,16 @@ test('OLLB reuses the local upload footer with its supplied puzzle tree and no c
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('the community sidebar keeps its own puzzle request, heading and upload footer', async t => {
+test('the community sidebar keeps its own puzzle request, heading and import footer', async t => {
   const {container, render} = createDom(t);
   const fetch = t.mock.method(globalThis, 'fetch', async () =>
     Response.json(puzzles.map(puzzle => ({...puzzle, group: {...group, collection}}))));
   await render(h(UserSolutionsProvider, null, h(Sidebar, {...selected, onSelectPuzzle: () => {}})));
   assert.equal(fetch.mock.calls[0].arguments[0], '/api/om/puzzles');
-  assert.match(container.textContent, /OM Record AnalyzerOpus Magnum Leaderboard/);
+  assert.match(container.textContent, /OM Record AnalyzerCommunity leaderboard/);
+  assert.equal(container.querySelector('.sidebar-upload-panel button').textContent, 'Import .solution folder');
   assert.ok(container.querySelector('.sidebar-upload-panel input[type=file]'));
-  assert.ok(container.querySelector('a[href="/llm/"]'));
+  assert.equal(container.querySelector('a[href="/llm/"]').textContent, 'LLM leaderboard');
   assert.equal(container.querySelector('a[href^="#/"]'), null);
   assert.ok(container.querySelector('[role=group] [role=group] #puzzle-P007 [aria-current=page]'));
 });

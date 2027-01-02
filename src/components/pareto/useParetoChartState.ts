@@ -3,7 +3,7 @@ import type { ChangeEvent } from 'react'
 import type { NumericScoreKey, BoolFilter, OmScoreDTO } from '../../types'
 import { METRIC_LABELS } from '../../types'
 import { matchesScoreFilters, parseBoolFilters } from '../../lib/scoreFilters'
-import type { UserSolutionRecord } from '../../state/userSolutions'
+import { localSolutionName } from '../../lib/labels'
 import {
   getManifold,
   manifoldsForType,
@@ -14,62 +14,10 @@ import {
 } from '../../lib/manifold'
 import { loadSetting, saveSetting } from '../../lib/settings'
 import type { PuzzleRecordsData } from '../../state/usePuzzleRecords'
-import {
-  type ParetoPoint,
-  type PointClass,
-  type ZoomDomain,
-} from './constants'
+import type { ParetoPoint, ZoomDomain } from './constants'
 import { groupPointsByClass, computeParetoFrontier } from './points'
 import { generateLogTicks, generateTicks } from './ticks'
 import { getAvailableAxisMetrics, getAxisDomain, getAxisValue } from './axes'
-
-interface ParetoChartState {
-  loading: boolean
-  error: string | null
-
-  manifoldId: string
-  setManifoldIdFromEvent: (e: ChangeEvent<HTMLSelectElement>) => void
-  selectManifold: (id: string) => void
-
-  xMetric: NumericScoreKey | ''
-  setXMetricFromEvent: (e: ChangeEvent<HTMLSelectElement>) => void
-  yMetric: NumericScoreKey | ''
-  setYMetricFromEvent: (e: ChangeEvent<HTMLSelectElement>) => void
-
-  xScale: 'linear' | 'log'
-  yScale: 'linear' | 'log'
-  setXScale: (v: 'linear' | 'log') => void
-  setYScale: (v: 'linear' | 'log') => void
-
-  boolFilters: BoolFilter
-  setBoolFilter: (key: string, value: string) => void
-
-  availableManifolds: Manifold[]
-  metricOptions: { key: NumericScoreKey; label: string }[]
-  manifold: Manifold | undefined
-
-  puzzleUserRecords: UserSolutionRecord[]
-  greenUserIds: Set<string>
-  allPoints: ParetoPoint[]
-  boundaryPoints: ParetoPoint[]
-  userPoints: ParetoPoint[]
-  userGreenPoints: ParetoPoint[]
-  userRedPoints: ParetoPoint[]
-  frontierByClass: Record<PointClass, ParetoPoint[]>
-  nonFrontierByClass: Record<PointClass, ParetoPoint[]>
-  pointMap: Map<string, ParetoPoint[]>
-
-  defaultDomain: { x: [number, number]; y: [number, number]; xTicks?: number[]; yTicks?: number[] } | null
-  xDomain: [number, number] | undefined
-  yDomain: [number, number] | undefined
-  xTicks: number[] | undefined
-  yTicks: number[] | undefined
-  isZoomed: boolean
-  handleZoom: (d: ZoomDomain) => void
-  resetZoom: () => void
-
-  getLabel: (key: string) => string
-}
 
 const OLLB_METRICS: NumericScoreKey[] = ['cost', 'cycles', 'area', 'instructions', 'sum']
 
@@ -83,8 +31,8 @@ export function useParetoChartState({
   ollb,
   puzzleId,
   shared,
-}: ParetoChartStateArgs): ParetoChartState {
-  const { records, metrics, loading, error, puzzleType, puzzleUserRecords, userFrontierByManifold } = shared
+}: ParetoChartStateArgs) {
+  const { records, loading, error, puzzleType, puzzleUserRecords, userFrontierByManifold } = shared
   const prefix = ollb ? 'ollb-chart:' : 'om-chart:'
   const loadAxis = (axis: string, fallback: NumericScoreKey) => {
     const value = loadSetting(prefix + axis, '') as NumericScoreKey | ''
@@ -209,7 +157,7 @@ export function useParetoChartState({
         isUser: true,
         userRecordId: r.id,
         canPlay: true,
-        name: r.solutionName,
+        name: localSolutionName(r),
         fullScore: r.fullScore,
         green: greenUserIds.has(r.id),
       })
@@ -222,28 +170,13 @@ export function useParetoChartState({
   const paretoPoints = useMemo(() => allPoints.filter((p) => boundaryIdSet.has(p.id)), [allPoints, boundaryIdSet])
   const nonParetoPoints = useMemo(() => allPoints.filter((p) => !boundaryIdSet.has(p.id)), [allPoints, boundaryIdSet])
 
-  const pointMap = useMemo(() => {
-    const map = new Map<string, ParetoPoint[]>()
-    for (const p of allPoints) {
-      const key = `${p.x}|${p.y}`
-      if (!map.has(key)) map.set(key, [])
-      map.get(key)!.push(p)
-    }
-    for (const p of userPoints) {
-      const key = `${p.x}|${p.y}`
-      if (!map.has(key)) map.set(key, [])
-      map.get(key)!.push(p)
-    }
-    return map
-  }, [allPoints, userPoints])
+  const points = useMemo(() => [...allPoints, ...userPoints], [allPoints, userPoints])
+  const pointMap = useMemo(() => Map.groupBy(points, p => `${p.x}|${p.y}`), [points])
 
-  const chartAxes = useMemo(() => {
-    const points = [...allPoints, ...userPoints]
-    return {
-      x: getAxisDomain(points.map((p) => p.x), xScale),
-      y: getAxisDomain(points.map((p) => p.y), yScale),
-    }
-  }, [allPoints, userPoints, xScale, yScale])
+  const chartAxes = useMemo(() => ({
+    x: getAxisDomain(points.map((p) => p.x), xScale),
+    y: getAxisDomain(points.map((p) => p.y), yScale),
+  }), [points, xScale, yScale])
 
   const defaultDomain = useMemo(() => {
     const { x, y } = chartAxes
@@ -327,19 +260,6 @@ export function useParetoChartState({
     saveSetting(prefix + 'manifold', id)
   }, [prefix])
 
-  const metricLabels = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const m of metrics) map.set(m.id, m.displayName)
-    return map
-  }, [metrics])
-
-  const getLabel = useCallback((key: string) => METRIC_LABELS[key] ?? metricLabels.get(key) ?? key, [metricLabels])
-
-  const metricOptions = useMemo(
-    () => availableMetrics.map((key) => ({ key, label: getLabel(key) })),
-    [availableMetrics, getLabel],
-  )
-
   // Stable identity so memoized consumers skip unrelated re-renders.
   return useMemo(() => ({
     loading,
@@ -348,8 +268,10 @@ export function useParetoChartState({
     setManifoldIdFromEvent,
     selectManifold,
     xMetric,
+    xLabel: xMetric && (METRIC_LABELS[xMetric] ?? xMetric),
     setXMetricFromEvent,
     yMetric,
+    yLabel: yMetric && (METRIC_LABELS[yMetric] ?? yMetric),
     setYMetricFromEvent,
     xScale,
     yScale,
@@ -358,7 +280,7 @@ export function useParetoChartState({
     boolFilters,
     setBoolFilter,
     availableManifolds,
-    metricOptions,
+    availableMetrics,
     manifold,
     puzzleUserRecords,
     greenUserIds,
@@ -378,6 +300,11 @@ export function useParetoChartState({
     isZoomed,
     handleZoom,
     resetZoom,
-    getLabel,
-  }), [loading, error, manifoldId, setManifoldIdFromEvent, selectManifold, xMetric, setXMetricFromEvent, yMetric, setYMetricFromEvent, xScale, yScale, setXScalePersisted, setYScalePersisted, boolFilters, setBoolFilter, availableManifolds, metricOptions, manifold, puzzleUserRecords, greenUserIds, allPoints, boundaryPoints, userPoints, userGreenPoints, userRedPoints, frontierByClass, nonFrontierByClass, pointMap, defaultDomain, xDomain, yDomain, xTicks, yTicks, isZoomed, handleZoom, resetZoom, getLabel])
+  }), [
+    loading, error, manifoldId, setManifoldIdFromEvent, selectManifold, xMetric, setXMetricFromEvent,
+    yMetric, setYMetricFromEvent, xScale, yScale, setXScalePersisted, setYScalePersisted, boolFilters,
+    setBoolFilter, availableManifolds, availableMetrics, manifold, puzzleUserRecords, greenUserIds,
+    allPoints, boundaryPoints, userPoints, userGreenPoints, userRedPoints, frontierByClass,
+    nonFrontierByClass, pointMap, defaultDomain, xDomain, yDomain, xTicks, yTicks, isZoomed, handleZoom, resetZoom,
+  ])
 }

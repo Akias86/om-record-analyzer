@@ -33,7 +33,7 @@ export function PointRecordsModal({ x, y, records, onClose, onPlay }: PointRecor
       <VStack gap={2} padding={3} className="point-records-list">
         {records.map((p, pi) => {
           const label = p.isUser
-            ? `${p.name ?? '(unnamed)'} — ${p.fullScore ?? `${p.x} / ${p.y}`}`
+            ? `${p.name} · ${p.fullScore ?? `${p.x} / ${p.y}`}`
             : p.score || `${p.x} / ${p.y}`
           return (
             <HStack

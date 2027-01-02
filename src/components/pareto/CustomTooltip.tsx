@@ -43,7 +43,7 @@ export function CustomTooltip({ active, payload, pointMap, xLabel, yLabel }: Cus
               <div key={`u-${pi}`} className={`pareto-chart-tooltip-user ${p.green ? 'pareto-chart-tooltip-user--green' : 'pareto-chart-tooltip-user--red'}`}>
                 <div className="pareto-chart-tooltip-user-header">
                   <span className="pareto-chart-tooltip-user-marker" />
-                  <div className="pareto-chart-tooltip-user-name">{p.name ?? '(unnamed)'}</div>
+                  <div className="pareto-chart-tooltip-user-name">{p.name}</div>
                 </div>
                 <div className="pareto-chart-tooltip-user-score">{p.fullScore ?? ''}</div>
               </div>

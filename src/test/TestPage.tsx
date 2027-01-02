@@ -12,12 +12,14 @@ import { VStack } from '@astryxdesign/core/VStack'
 import { ArrowLeft, FileArchive, FolderUp, Puzzle, ShieldCheck } from 'lucide-react'
 import { parseSolutionMeta, parsePuzzleMeta, customPuzzleType, formatScoreParts, verifyBatch, verifyInPool } from '../lib/verify'
 import type { BatchInput, ScoreParts, VerifyPartial, VerifySolutionResult } from '../lib/verify'
+import type { PuzzleCatalog } from '../lib/verify/puzzle'
 import { getPuzzleMap } from '../api/om'
+import { COMMUNITY_BOARD, VALIDATOR, useLeaderboardTitle } from '../lib/labels'
 import { ThemeModeSwitch } from '../components/ThemeModeSwitch'
 import { SolutionDetailModal } from './SolutionDetailModal'
 import './test.css'
 
-type RowStatus = 'pending' | 'verifying' | 'done' | 'error' | 'skipped'
+type RowStatus = 'verifying' | 'done' | 'skipped'
 
 interface Row {
   solutionName: string | null
@@ -25,28 +27,14 @@ interface Row {
   puzzleName: string | null
   parts: ScoreParts | null
   status: RowStatus
+  error?: string | null
   result: VerifySolutionResult | null
   partial: VerifyPartial | null
 }
 
-interface CustomRow {
-  puzzleId: string | null
-  puzzleName: string | null
-  solutionName: string | null
-  parts: ScoreParts | null
-  status: RowStatus
-  error: string | null
-  result: VerifySolutionResult | null
-  partial: VerifyPartial | null
-}
-
-interface DetailState {
-  rowIndex: number | null
-  result: VerifySolutionResult | null
-  partial: VerifyPartial | null
-  puzzleId: string | null
-  puzzleName: string | null
-  solutionName: string | null
+interface RowSelection {
+  source: 'batch' | 'custom'
+  index: number
 }
 
 interface LoadedPuzzle {
@@ -56,46 +44,31 @@ interface LoadedPuzzle {
   bytes: Uint8Array
 }
 
-type EffStatus = 'pending' | 'verifying' | 'pass' | 'fail' | 'error' | 'skipped'
+const STATUS = {
+  verifying: { label: 'Verifying', variant: 'info' },
+  passed: { label: 'Passed', variant: 'success' },
+  failed: { label: 'Failed', variant: 'error' },
+} as const
 
-function effStatus(r: { status: RowStatus; parts: ScoreParts | null; partial: VerifyPartial | null }): EffStatus {
-  if (r.status === 'done') return r.parts !== null ? 'pass' : 'fail'
-  if (r.status === 'verifying' && r.partial) {
-    if (r.partial.phase === 'passed') return 'pass'
-    if (r.partial.phase === 'failed') return 'fail'
-  }
-  return r.status
-}
-
-function badgeVariantForStatus(eff: EffStatus): 'success' | 'error' | 'info' | 'neutral' {
-  if (eff === 'pass') return 'success'
-  if (eff === 'fail' || eff === 'error') return 'error'
-  if (eff === 'verifying') return 'info'
-  return 'neutral'
-}
-
-function isRowClickable(r: { result: VerifySolutionResult | null; partial: VerifyPartial | null; status: RowStatus }): boolean {
-  if (r.result) return true
-  if (r.status === 'verifying' && r.partial && r.partial.phase !== 'verifying') return true
-  return false
-}
-
-// Memoized so a progress tick for one row re-renders only that row: batch
-// verification streams partials for many rows at once. Unchanged rows keep
-// their object identity through the prev.map updates.
-const ResultTableRow = memo(function ResultTableRow({ row, index, source, onOpen }: {
-  row: Row & { error?: string | null }
-  index: number
-  source: 'batch' | 'custom'
-  onOpen: (source: 'batch' | 'custom', index: number, row: Row & { error?: string | null }) => void
+// Only the row receiving a progress update changes identity.
+const ResultTableRow = memo(function ResultTableRow({ row, index, source, onOpen }: RowSelection & {
+  row: Row
+  onOpen: (selection: RowSelection) => void
 }) {
-  const eff = effStatus(row)
-  const clickable = isRowClickable(row)
+  const phase = row.status === 'done' ? (row.parts ? 'passed' : 'failed') : row.partial?.phase ?? 'verifying'
+  const showDetails = phase === 'verifying' ? undefined : () => onOpen({ source, index })
   return (
     <tr
-      className={`tp-row tp-row--${row.status} ${clickable ? 'is-clickable' : ''}`}
-      title={clickable ? 'View details' : undefined}
-      onClick={() => { if (clickable) onOpen(source, index, row) }}
+      className={`tp-row tp-row--${row.status} ${showDetails ? 'is-clickable' : ''}`}
+      title={showDetails ? 'View details' : undefined}
+      tabIndex={showDetails ? 0 : undefined}
+      onClick={showDetails}
+      onKeyDown={showDetails ? (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          showDetails()
+        }
+      } : undefined}
     >
       <td className="tp-cell-id">{row.puzzleId ?? ''}</td>
       <td className="tp-cell-name">{row.puzzleName ?? ''}</td>
@@ -113,20 +86,63 @@ const ResultTableRow = memo(function ResultTableRow({ row, index, source, onOpen
         )}
       </td>
       <td className="tp-cell-status">
-        <Badge variant={badgeVariantForStatus(eff)} label={STATUS_LABEL[eff]} />
+        <Badge {...STATUS[phase]} />
       </td>
     </tr>
   )
 })
 
-const STATUS_LABEL: Record<EffStatus, string> = {
-  pending: 'Pending',
-  verifying: 'Verifying',
-  pass: 'Passed',
-  fail: 'Failed',
-  error: 'Error',
-  skipped: 'Skipped',
-}
+const BatchResults = memo(function BatchResults({ rows, total, source, onOpen }: {
+  rows: Row[]
+  total: number
+  source: RowSelection['source']
+  onOpen: (selection: RowSelection) => void
+}) {
+  let passed = 0
+  let failed = 0
+  const visibleRows = []
+  for (const [index, row] of rows.entries()) {
+    if (row.status === 'skipped') continue
+    visibleRows.push(<ResultTableRow key={index} row={row} index={index} source={source} onOpen={onOpen} />)
+    if (row.parts) passed++
+    else if (row.status === 'done') failed++
+  }
+
+  return (
+    <>
+      <HStack className="tp-stats" gap={3}>
+        <VStack className="tp-stat" gap={0.5} align="center">
+          <Text className="tp-stat-num">{total}</Text>
+          <Text className="tp-stat-label">Total</Text>
+        </VStack>
+        <VStack className="tp-stat tp-stat--ok" gap={0.5} align="center">
+          <Text className="tp-stat-num">{passed}</Text>
+          <Text className="tp-stat-label">Passed</Text>
+        </VStack>
+        <VStack className="tp-stat tp-stat--fail" gap={0.5} align="center">
+          <Text className="tp-stat-num">{failed}</Text>
+          <Text className="tp-stat-label">Failed</Text>
+        </VStack>
+      </HStack>
+      {visibleRows.length > 0 && (
+        <section className="tp-table-wrap">
+          <table className="tp-batch">
+            <thead>
+              <tr>
+                <th>Puzzle ID</th>
+                <th>Puzzle name</th>
+                <th>Save name</th>
+                <th>Score</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>{visibleRows}</tbody>
+          </table>
+        </section>
+      )}
+    </>
+  )
+})
 
 function puzzleIdRank(id: string | null): number {
   if (!id) return 9
@@ -145,7 +161,16 @@ function comparePuzzleId(a: string | null, b: string | null): number {
   return a.localeCompare(b, undefined, { numeric: true })
 }
 
+async function readSolutions(files: File[], officialPuzzles?: PuzzleCatalog | null) {
+  const parsed = await Promise.all(files.map(async (file) => {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    return { bytes, meta: parseSolutionMeta(bytes, officialPuzzles) }
+  }))
+  return parsed.sort((a, b) => comparePuzzleId(a.meta.puzzleId, b.meta.puzzleId))
+}
+
 export default function TestPage() {
+  useLeaderboardTitle(COMMUNITY_BOARD, VALIDATOR)
   const [rows, setRows] = useState<Row[]>([])
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [running, setRunning] = useState(false)
@@ -155,7 +180,7 @@ export default function TestPage() {
   const inputRef = useRef<HTMLInputElement>(null)
 
   const [puzzles, setPuzzles] = useState<LoadedPuzzle[]>([])
-  const [customRows, setCustomRows] = useState<CustomRow[]>([])
+  const [customRows, setCustomRows] = useState<Row[]>([])
   const [customProgress, setCustomProgress] = useState<{ done: number; total: number } | null>(null)
   const [customRunning, setCustomRunning] = useState(false)
   const customActive = useRef(false)
@@ -163,10 +188,8 @@ export default function TestPage() {
   const [puzzleError, setPuzzleError] = useState(false)
   const [isPuzzleOver, setIsPuzzleOver] = useState(false)
   const [isSolOver, setIsSolOver] = useState(false)
-  const [detail, setDetail] = useState<DetailState | null>(null)
-  const [detailSource, setDetailSource] = useState<'batch' | 'custom' | null>(null)
-  const detailSourceRef = useRef(detailSource)
-  detailSourceRef.current = detailSource
+  const [selection, setSelection] = useState<RowSelection | null>(null)
+  const detail = selection && (selection.source === 'batch' ? rows : customRows)[selection.index]
   const puzzleInputRef = useRef<HTMLInputElement>(null)
   const solInputRef = useRef<HTMLInputElement>(null)
 
@@ -190,19 +213,13 @@ export default function TestPage() {
     batchActive.current = true
     setBatchError(false)
     setRows([])
-    if (detailSourceRef.current === 'batch') setDetail(null)
+    setSelection((prev) => prev?.source === 'batch' ? null : prev)
     setRunning(true)
     setProgress({ done: 0, total: all.length })
 
     try {
       const puzzleMap = await getPuzzleMap().catch(() => null)
-      const parsed = await Promise.all(
-        all.map(async (file) => {
-          const bytes = new Uint8Array(await file.arrayBuffer())
-          return { bytes, meta: parseSolutionMeta(bytes, puzzleMap) }
-        }),
-      )
-      parsed.sort((a, b) => comparePuzzleId(a.meta.puzzleId, b.meta.puzzleId))
+      const parsed = await readSolutions(all, puzzleMap)
 
       const inputs: BatchInput[] = []
       const initial: Row[] = []
@@ -213,15 +230,12 @@ export default function TestPage() {
           puzzleId: meta.puzzleId,
           puzzleName: meta.puzzleId ? puzzleMap?.get(meta.puzzleId)?.displayName ?? null : null,
           parts: null,
-          status: meta.puzzleId ? 'pending' : 'skipped',
+          status: meta.puzzleId ? 'verifying' : 'skipped',
           result: null,
           partial: null,
         })
       }
       setRows(initial)
-
-      const pendingIndices = initial.map((r, i) => (r.status === 'pending' ? i : -1)).filter((i) => i >= 0)
-      setRows((prev) => prev.map((r, i) => (pendingIndices.includes(i) ? { ...r, status: 'verifying' } : r)))
 
       await verifyBatch(
         inputs,
@@ -231,18 +245,10 @@ export default function TestPage() {
             : null
           const status: RowStatus = result.puzzleId === null ? 'skipped' : 'done'
           setRows((prev) => prev.map((r, i) => (i === index ? { ...r, parts, status, result } : r)))
-          setDetail((prev) => {
-            if (prev?.rowIndex !== index || detailSourceRef.current !== 'batch') return prev
-            return { ...prev, result, partial: prev.partial }
-          })
         },
         (done, total) => setProgress({ done, total }),
         (index, partial) => {
           setRows((prev) => prev.map((r, i) => (i === index ? { ...r, partial } : r)))
-          setDetail((prev) => {
-            if (prev?.rowIndex !== index || detailSourceRef.current !== 'batch') return prev
-            return { ...prev, partial }
-          })
         },
       )
     } catch {
@@ -296,18 +302,12 @@ export default function TestPage() {
     customActive.current = true
     setCustomError(false)
     setCustomRows([])
-    if (detailSourceRef.current === 'custom') setDetail(null)
+    setSelection((prev) => prev?.source === 'custom' ? null : prev)
     setCustomRunning(true)
     setCustomProgress({ done: 0, total: files.length })
 
     try {
-      const parsed = await Promise.all(
-        files.map(async (file) => {
-          const bytes = new Uint8Array(await file.arrayBuffer())
-          return { bytes, meta: parseSolutionMeta(bytes) }
-        }),
-      )
-      parsed.sort((a, b) => comparePuzzleId(a.meta.puzzleId, b.meta.puzzleId))
+      const parsed = await readSolutions(files)
 
       setCustomRows(
         parsed.map(({ meta }) => {
@@ -321,7 +321,7 @@ export default function TestPage() {
             error: puzzle
               ? null
               : meta.puzzleId
-                ? `No uploaded puzzle for ID ${meta.puzzleId}`
+                ? `No puzzle imported for ID ${meta.puzzleId}`
                 : 'Could not identify puzzle from solution file',
             result: null,
             partial: null,
@@ -344,31 +344,23 @@ export default function TestPage() {
           }
           const result = await verifyInPool(
             {
-              puzzleId: meta.puzzleId as string,
+              puzzleId: puzzle.id,
               puzzleType: puzzle.puzzleType,
               solutionBytes: bytes,
               puzzleBytes: puzzle.bytes,
             },
             (partial) => {
               setCustomRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, partial } : r)))
-              setDetail((prev) => {
-                if (prev?.rowIndex !== i || detailSourceRef.current !== 'custom') return prev
-                return { ...prev, partial }
-              })
             },
           )
           const parts = result.passed && result.score ? formatScoreParts(result.score, result.puzzleType ?? undefined) : null
           setCustomRows((prev) =>
             prev.map((r, idx) =>
               idx === i
-                ? { ...r, parts, status: 'done', error: result.passed ? null : result.error, result, partial: r.partial ?? null }
+                ? { ...r, parts, status: 'done', error: result.passed ? null : result.error, result }
                 : r,
             ),
           )
-          setDetail((prev) => {
-            if (prev?.rowIndex !== i || detailSourceRef.current !== 'custom') return prev
-            return { ...prev, result, partial: prev.partial }
-          })
           finish()
         }),
       )
@@ -396,27 +388,11 @@ export default function TestPage() {
     }
   }, [handleSolutionFiles])
 
-  const openDetail = useCallback((source: 'batch' | 'custom', index: number, row: Row & { error?: string | null }) => {
-    setDetailSource(source)
-    setDetail({
-      rowIndex: index,
-      result: row.result,
-      partial: row.partial,
-      puzzleId: row.puzzleId,
-      puzzleName: row.puzzleName,
-      solutionName: row.solutionName,
-    })
-  }, [])
-
   const total = progress?.total ?? 0
   const doneCount = progress?.done ?? 0
-  const passedCount = rows.filter((r) => r.parts !== null).length
-  const failedCount = rows.filter((r) => r.status === 'error' || (r.status === 'done' && r.parts === null)).length
 
   const cTotal = customProgress?.total ?? 0
   const cDoneCount = customProgress?.done ?? 0
-  const cPassedCount = customRows.filter((r) => r.parts !== null).length
-  const cFailedCount = customRows.filter((r) => r.status === 'error' || (r.status === 'done' && r.parts === null)).length
   const solDisabled = puzzles.length === 0 || customRunning
 
   return (
@@ -428,20 +404,20 @@ export default function TestPage() {
               <ShieldCheck size={20} />
             </span>
             <VStack gap={0.5}>
-              <Heading level={1}>Opus Magnum Batch Verification</Heading>
+              <Heading level={1}>{VALIDATOR}</Heading>
               <Text type="supporting">
                 Verify local .solution files against official or custom .puzzle definitions using the in-browser simulator.
               </Text>
             </VStack>
           </HStack>
-          <HStack gap={2} vAlign="center">
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <ThemeModeSwitch />
             <Button
               variant="secondary"
               size="sm"
               href="#/"
               icon={<ArrowLeft size={14} />}
-              label="Back to Analyzer"
+              label={COMMUNITY_BOARD}
             />
           </HStack>
         </header>
@@ -450,9 +426,9 @@ export default function TestPage() {
           <Card padding={5} elevation="low">
             <VStack gap={4}>
               <VStack gap={0.5}>
-                <Heading level={2}>Official Puzzle Batch Verification</Heading>
+                <Heading level={2}>Official puzzles</Heading>
                 <Text type="supporting">
-                  Drop a folder of .solution files or click below to verify and score all solutions at once.
+                  Choose or drop a folder of .solution files to verify and score them all at once.
                 </Text>
               </VStack>
 
@@ -471,7 +447,7 @@ export default function TestPage() {
                   multiple
                   onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = '' }}
                 />
-                <Button type="button" label="Choose solution folder" icon={<FolderUp size={16} />}
+                <Button type="button" label="Choose folder" icon={<FolderUp size={16} />}
                   isLoading={running} onClick={() => inputRef.current?.click()} />
                 {running ? (
                   <div className="tp-progress-wrap">
@@ -488,52 +464,16 @@ export default function TestPage() {
               </div>
               {batchError && <Text as="p" role="alert">Could not finish verification. Check that the files are readable and try again.</Text>}
 
-              {progress && (
-                <div className="tp-stats">
-                  <div className="tp-stat">
-                    <span className="tp-stat-num">{total}</span>
-                    <span className="tp-stat-label">Total</span>
-                  </div>
-                  <div className="tp-stat tp-stat--ok">
-                    <span className="tp-stat-num">{passedCount}</span>
-                    <span className="tp-stat-label">Passed</span>
-                  </div>
-                  <div className="tp-stat tp-stat--fail">
-                    <span className="tp-stat-num">{failedCount}</span>
-                    <span className="tp-stat-label">Failed</span>
-                  </div>
-                </div>
-              )}
-
-              {rows.some((r) => r.status !== 'skipped') && (
-                <div className="tp-table-wrap">
-                  <table className="tp-batch">
-                    <thead>
-                      <tr>
-                        <th>Puzzle ID</th>
-                        <th>Puzzle Name</th>
-                        <th>Save Name</th>
-                        <th>Score</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((r, i) => r.status === 'skipped' ? null : (
-                        <ResultTableRow key={i} row={r} index={i} source="batch" onOpen={openDetail} />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              {progress && <BatchResults rows={rows} total={total} source="batch" onOpen={setSelection} />}
             </VStack>
           </Card>
 
           <Card padding={5} elevation="low">
             <VStack gap={4}>
               <VStack gap={0.5}>
-                <Heading level={2}>Custom Puzzle Verification</Heading>
+                <Heading level={2}>Custom puzzles</Heading>
                 <Text type="supporting">
-                  Upload .puzzle files first, then their .solution files. Solutions are matched by the puzzle ID
+                  Import .puzzle files first, then their .solution files. Solutions are matched by the puzzle ID
                   embedded in each file — the .puzzle filename is its ID (e.g. <code>P007.puzzle</code>).
                 </Text>
               </VStack>
@@ -553,7 +493,7 @@ export default function TestPage() {
                   multiple
                   onChange={(e) => { if (e.target.files) void handlePuzzleFiles(e.target.files); e.target.value = '' }}
                 />
-                <Button type="button" label="Choose custom puzzle files" icon={<Puzzle size={16} />}
+                <Button type="button" label="Choose puzzles" icon={<Puzzle size={16} />}
                   onClick={() => puzzleInputRef.current?.click()} />
                 <Text type="supporting">Or drop puzzle files here.</Text>
               </div>
@@ -585,7 +525,7 @@ export default function TestPage() {
                   multiple
                   onChange={(e) => { if (e.target.files) void handleSolutionFiles(e.target.files); e.target.value = '' }}
                 />
-                <Button type="button" label="Choose custom solution files" icon={<FileArchive size={16} />}
+                <Button type="button" label="Choose solutions" icon={<FileArchive size={16} />}
                   isLoading={customRunning} isDisabled={puzzles.length === 0}
                   onClick={() => solInputRef.current?.click()} />
                 {customRunning ? (
@@ -599,47 +539,11 @@ export default function TestPage() {
                       variant="accent"
                     />
                   </div>
-                ) : <Text type="supporting">{solDisabled ? 'Load puzzle files first.' : 'Or drop solution files here.'}</Text>}
+                ) : <Text type="supporting">{solDisabled ? 'Import puzzle files first.' : 'Or drop solution files here.'}</Text>}
               </div>
               {customError && <Text as="p" role="alert">Could not finish custom verification. Check that the files are readable and try again.</Text>}
 
-              {customProgress && (
-                <div className="tp-stats">
-                  <div className="tp-stat">
-                    <span className="tp-stat-num">{cTotal}</span>
-                    <span className="tp-stat-label">Total</span>
-                  </div>
-                  <div className="tp-stat tp-stat--ok">
-                    <span className="tp-stat-num">{cPassedCount}</span>
-                    <span className="tp-stat-label">Passed</span>
-                  </div>
-                  <div className="tp-stat tp-stat--fail">
-                    <span className="tp-stat-num">{cFailedCount}</span>
-                    <span className="tp-stat-label">Failed</span>
-                  </div>
-                </div>
-              )}
-
-              {customRows.some((r) => r.status !== 'skipped') && (
-                <div className="tp-table-wrap">
-                  <table className="tp-batch">
-                    <thead>
-                      <tr>
-                        <th>Puzzle ID</th>
-                        <th>Puzzle Name</th>
-                        <th>Save Name</th>
-                        <th>Score</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {customRows.map((r, i) => r.status === 'skipped' ? null : (
-                        <ResultTableRow key={i} row={r} index={i} source="custom" onOpen={openDetail} />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              {customProgress && <BatchResults rows={customRows} total={cTotal} source="custom" onOpen={setSelection} />}
             </VStack>
           </Card>
         </VStack>
@@ -651,7 +555,7 @@ export default function TestPage() {
             puzzleId={detail.puzzleId}
             puzzleName={detail.puzzleName}
             solutionName={detail.solutionName}
-            onClose={() => setDetail(null)}
+            onClose={() => setSelection(null)}
           />
         )}
       </div>

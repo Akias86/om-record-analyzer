@@ -52,13 +52,15 @@ async function submit(body: FormData, count: number): Promise<SubmissionResult[]
   return { status: 'UNKNOWN', error: 'No reliable receipt. Check Recent uploads before retrying.' }
 }
 
+type Batch = [UserSolutionRecord, SubmissionResult][]
+
 export async function submitFrontier(
   records: UserSolutionRecord[], author: string, comments: ReadonlyMap<string, string>,
-  onResult: (record: UserSolutionRecord, receipt: SubmissionResult) => void,
+  onBatch: (batch: Batch) => void,
 ): Promise<void> {
   author = author.trim().replace(/\r\n?|\n/g, '\r\n')
   if (!author || author.length > 128 || author.includes('\0') || !author.isWellFormed()) {
-    for (const record of records) onResult(record, { status: 'NOT_SENT', error: 'Invalid author.' })
+    if (records.length) onBatch(records.map(record => [record, { status: 'NOT_SENT', error: 'Invalid author.' }]))
     return
   }
   // Reserve room for all three part headers, boundaries and the closing delimiter.
@@ -86,14 +88,16 @@ export async function submitFrontier(
       local.push(null)
     }
     const results = count ? await submit(body, count) : []
+    const batch: Batch = []
     let sent = 0
     for (const skipped of local) {
-      onResult(records[index++], skipped ?? (Array.isArray(results) ? results[sent++] : results))
+      batch.push([records[index++], skipped ?? (Array.isArray(results) ? results[sent++] : results)])
     }
     if (!Array.isArray(results)) {
       while (index < records.length) {
-        onResult(records[index++], { status: 'NOT_SENT', error: 'Stopped after a batch error.' })
+        batch.push([records[index++], { status: 'NOT_SENT', error: 'Stopped after a batch error.' }])
       }
     }
+    onBatch(batch)
   }
 }

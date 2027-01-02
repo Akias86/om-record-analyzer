@@ -1,75 +1,35 @@
-import { useEffect, useMemo, useState } from 'react'
-import { fetchRecords, fetchMetrics } from '../api/om'
-import type { OmRecordDTO, OmMetricDTO } from '../types'
+import { useEffect, useMemo } from 'react'
+import { fetchRecords } from '../api/om'
+import type { OmRecordDTO } from '../types'
 import { asOmType, type OmType } from '../lib/manifold'
 import { computeUserFrontierByManifold, frontierDetailsForPuzzle } from '../lib/userFrontier'
 import { useUserSolutions } from './userSolutions'
 import type { UserSolutionRecord } from './userSolutions'
+import { useRequest } from './useRequest'
 
-// Puzzle-level data shared by the records table and the Pareto chart, so the
-// fetch happens once no matter which view is mounted. Also hosts the
-// frontier-refresh effect: it must run while the table (the default view) is
-// showing, not only when the chart is mounted.
+const EMPTY_RECORDS: OmRecordDTO[] = []
+
+// Shared by both views so frontier refreshes also run while the chart is hidden.
 export interface PuzzleRecordsData {
   records: OmRecordDTO[]
-  // Whether `records` belongs to the currently selected puzzle (guards the
-  // window between navigating to puzzle B and B's fetch resolving).
   recordsReady: boolean
   loading: boolean
   error: string | null
   puzzleType: OmType | null
-  metrics: OmMetricDTO[]
   puzzleUserRecords: UserSolutionRecord[]
   userFrontierByManifold: Map<string, Set<string>>
 }
 
 export function usePuzzleRecords(puzzleId: string | null, detailType?: string): PuzzleRecordsData {
-  const [records, setRecords] = useState<OmRecordDTO[]>([])
-  // Which puzzle the `records` state belongs to. Stays `null` until the
-  // first successful fetch lands, and is updated together with `records`.
-  // Used to guard the frontier-refresh effect so navigating from puzzle A
-  // to B doesn't momentarily recompute B's slice against A's stale records
-  // (which are still in state until B's fetch resolves) — that race caused
-  // the sidebar list to flicker (records wrongly appearing/disappearing)
-  // before the correct data arrived.
-  const [recordsPuzzleId, setRecordsPuzzleId] = useState<string | null>(null)
-  const [metrics, setMetrics] = useState<OmMetricDTO[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!puzzleId) {
-      setRecords([])
-      setRecordsPuzzleId(null)
-      setMetrics([])
-      setLoading(false)
-      setError(null)
-      return
-    }
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    Promise.all([fetchRecords(puzzleId, { useCache: false }), fetchMetrics()])
-      .then(([recs, mets]) => {
-        if (cancelled) return
-        setRecords(recs)
-        setRecordsPuzzleId(puzzleId)
-        setMetrics(mets)
-        setLoading(false)
-      })
-      .catch((err) => {
-        if (cancelled) return
-        setError(err instanceof Error ? err.message : String(err))
-        setLoading(false)
-      })
-    return () => { cancelled = true }
-  }, [puzzleId])
-
-  const recordsReady = recordsPuzzleId !== null && recordsPuzzleId === puzzleId
+  const load = useMemo(() => puzzleId ? () => fetchRecords(puzzleId, { useCache: false }) : null, [puzzleId])
+  const { data, error } = useRequest(load)
+  const records = data ?? EMPTY_RECORDS
+  const recordsReady = data !== undefined
+  const loading = !!puzzleId && !recordsReady && error === undefined
   const local = useLocalRecords(puzzleId, records, recordsReady, detailType)
   return useMemo(() => ({
-    records, recordsReady, loading, error, metrics, ...local,
-  }), [records, recordsReady, loading, error, metrics, local])
+    records, recordsReady, loading, error: error ?? null, ...local,
+  }), [records, recordsReady, loading, error, local])
 }
 
 export function useLocalRecords(

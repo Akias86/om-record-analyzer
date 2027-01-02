@@ -68,10 +68,10 @@ export function PuzzleWorkspace({
   return (
     <section className={records.ollb ? 'app-content ollb-content' : 'app-content'}>
       <PageHeader title={title} subtitle={subtitle} puzzleId={puzzleId} puzzleType={puzzleType} actions={actions}>
-        <nav className="app-view-tabs">
+        <nav className="app-view-tabs" aria-label="Puzzle views">
           <TabList value={view} onChange={setView} size="md" hasDivider>
             <Tab value="table" label="Records" icon={<Table2 size={15} />} />
-            <Tab value="chart" label="Pareto Chart" icon={<ScatterChart size={15} />} />
+            <Tab value="chart" label="Pareto chart" icon={<ScatterChart size={15} />} />
           </TabList>
         </nav>
       </PageHeader>
@@ -83,7 +83,7 @@ export function PuzzleWorkspace({
         </section>
         {chartMounted && (
           <section className="app-view-pane" hidden={view !== 'chart'}>
-            <Suspense fallback={<section className="app-lazy-wrap"><Spinner size="lg" label="Loading..." /></section>}>
+            <Suspense fallback={<section className="app-lazy-wrap"><Spinner size="lg" label="Loading…" /></section>}>
               <ParetoChart {...records} puzzleId={puzzleId} playbackOpen={playbackOpen} visible={view === 'chart'} />
             </Suspense>
           </section>

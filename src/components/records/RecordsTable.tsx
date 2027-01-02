@@ -13,7 +13,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { Token } from '@astryxdesign/core/Token'
 import { Settings2 } from 'lucide-react'
 import { METRIC_LABELS } from '../../types'
-import type { BoolScoreKey, OmRecordDTO, OmScoreDTO } from '../../types'
+import type { BoolScoreKey, NumericScoreKey, OmRecordDTO, OmScoreDTO } from '../../types'
 import { formatAreaINF, formatLevelValue, formatScoreNumber, getMetricValue, isInfinityScoreKey } from '../../lib/metrics'
 import { FLAG_ORDER, FLAG_STATE_KEYS, activeFlagSorting, nextFlagState, parseFlags } from './flags'
 import type { Flags, FlagState } from './flags'
@@ -21,6 +21,7 @@ import { getRecordsTableLayout } from './layout'
 import { useRecordsNameWidth } from './useRecordsNameWidth'
 import { loadSetting, saveSetting } from '../../lib/settings'
 import { compareMetric } from '../../lib/manifold'
+import { localSolutionName } from '../../lib/labels'
 import { evaluateCategoryHolders, parseCategoryCached } from '../../lib/customCategories'
 import type { CustomCategoryBadge } from '../../lib/customCategories'
 import { useCustomCategories } from '../../state/useCustomCategories'
@@ -35,7 +36,7 @@ const GreenUserMarker = makeDiamondShape(USER_GREEN)
 const RedUserMarker = makeDiamondShape(USER_RED)
 
 type TableMode = 'v' | 'inf'
-type ChainMap = Record<string, string[]>
+type ChainMap = Record<string, NumericScoreKey[]>
 
 // Default sort chains per mode: leftmost = primary key, all numeric
 // ascending ("smaller is better", including rate which counts cycles per
@@ -72,7 +73,6 @@ const METRIC_LETTERS: Record<string, { letter: string; inf?: boolean }> = {
 // O defaults to false first. T and L default off, then cycle through true
 // first, false first, and off. Only flag columns react to sort clicks.
 const FLAG_GLYPHS: Record<Exclude<FlagState, null>, string> = { asc: '▴', desc: '▾' }
-const FLAG_LABELS: Record<BoolScoreKey, string> = { overlap: 'Overlap', trackless: 'Trackless', looping: 'Looping' }
 const FLAG_TITLES: Record<BoolScoreKey, string> = {
   overlap: 'Overlap — click to cycle sort: ▴ false first / ▾ true first / − off',
   trackless: 'Trackless — click to cycle sort: − off / ▾ true first / ▴ false first',
@@ -84,7 +84,7 @@ interface TableRow {
   isUser: boolean
   name: string | null
   green: boolean | null
-  score: OmScoreDTO | null
+  score: OmScoreDTO
   smart: string | null
   full: string | null
   categories: string | null
@@ -117,8 +117,7 @@ interface RecordsTableProps {
 // @∞ metrics show the raw value plus the apostrophe-level suffix, not the
 // graded numeric value used for charts. Every metric shows its full number,
 // never an SI abbreviation (1728679, not 1.7M).
-function metricCellText(score: OmScoreDTO | null, key: string): string {
-  if (score === null) return '–'
+function metricCellText(score: OmScoreDTO, key: string): string {
   if (key === 'areaINF') return formatAreaINF(score) ?? '–'
   if (isInfinityScoreKey(key)) return formatLevelValue(score[key]) ?? '–'
   const v = getMetricValue(score, key)
@@ -139,8 +138,8 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
   })
   // Written directly in onDragStart so dropOn sees the key even when the
   // drop arrives in the same tick (before a re-render could propagate it).
-  const dragKeyRef = useRef<string | null>(null)
-  const [dragOverKey, setDragOverKey] = useState<string | null>(null)
+  const dragKeyRef = useRef<NumericScoreKey | null>(null)
+  const [dragOverKey, setDragOverKey] = useState<NumericScoreKey | null>(null)
   const customState = useCustomCategories(!ollb)
   // Non-null while the custom category manager popover is open; carries the
   // fixed-position anchor computed from the gear button's rect.
@@ -153,21 +152,6 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
   // @∞ requires sustained steady-state production, not the stricter Looping
   // condition. A non-Looping score with a rate still belongs here.
   const steadyStateOnly = mode === 'inf'
-
-  // Metrics with no value anywhere on this puzzle's leaderboard are hidden.
-  const availableKeys = useMemo(() => {
-    if (ollb && shared.puzzleUserRecords.length) return new Set(metrics)
-    const keys = new Set<string>()
-    for (const key of metrics) {
-      if (shared.records.some((r) =>
-        r.score !== null && (!steadyStateOnly || r.score.rate != null) && getMetricValue(r.score, key) !== null)) {
-        keys.add(key)
-      }
-    }
-    return keys
-  }, [shared.records, shared.puzzleUserRecords.length, metrics, steadyStateOnly, ollb])
-
-  const visibleChain = useMemo(() => chain.filter((k) => availableKeys.has(k)), [chain, availableKeys])
 
   // User solutions marked green when on the frontier of ANY manifold in the
   // current mode's family (VICTORY_* for @V, INFINITY_* for @∞).
@@ -216,13 +200,14 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
     return byRow
   }, [shared.records, shared.puzzleUserRecords, shared.puzzleType, customState.categories])
 
-  const rows = useMemo<TableRow[]>(() => {
-    const out: TableRow[] = []
+  const { rows, userNames } = useMemo(() => {
+    const rows: TableRow[] = []
+    const userNames: string[] = []
     shared.records.forEach((r, i) => {
       if (r.score === null) return
       if (steadyStateOnly && r.score.rate == null) return
       const key = r.id ?? `lb-${i}`
-      out.push({
+      rows.push({
         key,
         isUser: false,
         name: null,
@@ -239,10 +224,12 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
     for (const r of shared.puzzleUserRecords) {
       if (steadyStateOnly && r.score.rate == null) continue
       const key = `user-${r.id}`
-      out.push({
+      const name = localSolutionName(r)
+      userNames.push(name)
+      rows.push({
         key,
         isUser: true,
-        name: r.solutionName ?? '(unnamed)',
+        name,
         green: userGreen.has(r.id),
         score: r.score,
         smart: null,
@@ -253,15 +240,14 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
         userRecord: r,
       })
     }
-    return out
+    return { rows, userNames }
   }, [shared.records, shared.puzzleUserRecords, userGreen, steadyStateOnly, customHolders])
 
-  const leaderboardCount = useMemo(() => rows.filter((r) => !r.isUser).length, [rows])
-  const userCount = useMemo(
-    () => (steadyStateOnly
-      ? shared.puzzleUserRecords.filter((r) => r.score.rate != null)
-      : shared.puzzleUserRecords).length,
-    [shared.puzzleUserRecords, steadyStateOnly],
+  const userCount = userNames.length
+  const leaderboardCount = rows.length - userCount
+  const visibleChain = useMemo(
+    () => chain.filter((key) => rows.some(({ score }) => getMetricValue(score, key) !== null)),
+    [chain, rows],
   )
 
   // The flag comparators read the live flag state through a ref so the column
@@ -274,19 +260,19 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
   flagsRef.current = flags
 
   const metricSortingFn = useCallback<SortingFn<TableRow>>((rowA, rowB, columnId) => {
-    if (isInfinityScoreKey(columnId) && rowA.original.score && rowB.original.score) {
+    if (isInfinityScoreKey(columnId)) {
       return compareMetric(columnId, rowA.original.score, rowB.original.score)
     }
-    const a = rowA.original.score ? getMetricValue(rowA.original.score, columnId) : null
-    const b = rowB.original.score ? getMetricValue(rowB.original.score, columnId) : null
+    const a = getMetricValue(rowA.original.score, columnId)
+    const b = getMetricValue(rowB.original.score, columnId)
     if (a === null && b === null) return 0
     if (a === null) return 1
     if (b === null) return -1
     return a < b ? -1 : a > b ? 1 : 0
   }, [])
   const makeFlagSortingFn = useCallback((flag: BoolScoreKey): SortingFn<TableRow> => (rowA, rowB) => {
-    const a = rowA.original.score?.[flag]
-    const b = rowB.original.score?.[flag]
+    const a = rowA.original.score[flag]
+    const b = rowB.original.score[flag]
     if (a == null && b == null) return 0
     if (a == null) return 1
     if (b == null) return -1
@@ -297,12 +283,12 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
   const columns = useMemo<ColumnDef<TableRow>[]>(() => [
     ...metrics.map((key) => ({
       id: key,
-      accessorFn: (row: TableRow) => (row.score ? getMetricValue(row.score, key) : null),
+      accessorFn: (row: TableRow) => getMetricValue(row.score, key),
       sortingFn: metricSortingFn,
     })),
     ...flagOrder.map((flag) => ({
       id: flag,
-      accessorFn: (row: TableRow) => row.score?.[flag],
+      accessorFn: (row: TableRow) => row.score[flag],
       sortingFn: makeFlagSortingFn(flag),
     })),
   ], [metrics, flagOrder, metricSortingFn, makeFlagSortingFn])
@@ -334,7 +320,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
     saveSetting(prefix + 'chain', JSON.stringify(chains))
   }, [chains, prefix])
 
-  const dropOn = (target: string) => {
+  const dropOn = (target: NumericScoreKey) => {
     const key = dragKeyRef.current
     if (!key || key === target) return
     setChains((c) => {
@@ -371,13 +357,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
     })
   }
 
-  const sortParts = useMemo(() => {
-    const parts: string[] = []
-    for (const k of visibleChain) parts.push(METRIC_LABELS[k] ?? k)
-    return parts
-  }, [visibleChain])
-
-  const userNames = useMemo(() => rows.filter((row) => row.isUser).map((row) => row.name ?? ''), [rows])
+  const sortParts = visibleChain.map((key) => METRIC_LABELS[key])
   const { tableRef, longestNameWidth } = useRecordsNameWidth(
     userNames, !shared.loading && !shared.error && shared.recordsReady,
   )
@@ -390,14 +370,14 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
   if (shared.loading || (!shared.error && !shared.recordsReady)) {
     return (
       <div className="records-table records-table-state-wrap">
-        <Spinner size="lg" label="Loading records..." />
+        <Spinner size="lg" label="Loading records…" />
       </div>
     )
   }
   if (shared.error) {
     return (
       <div className="records-table">
-        <Banner status="error" title="Failed to load records" description={shared.error} />
+        <Banner status="error" title="Could not load records" description={shared.error} />
       </div>
     )
   }
@@ -426,7 +406,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
         <span className="records-table-count">
           <Badge
             variant="neutral"
-            label={`${leaderboardCount} records${userCount > 0 ? ` · ${userCount} yours` : ''}`}
+            label={`${leaderboardCount} record${leaderboardCount === 1 ? '' : 's'}${userCount > 0 ? ` · ${userCount} yours` : ''}`}
           />
         </span>
       </div>
@@ -461,7 +441,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
                         dragKeyRef.current = null
                         setDragOverKey(null)
                       }}
-                      title={`${METRIC_LABELS[key] ?? key} — drag to reorder sort priority`}
+                      title={`${METRIC_LABELS[key]} — drag to reorder sort priority`}
                     >
                       {i > 0 && <span className="records-table-chain-arrow" aria-hidden="true">›</span>}
                       <span className="records-table-letter">{letter}{inf && <span className="records-table-inf">∞</span>}</span>
@@ -477,7 +457,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
                       onClick={() => cycleFlag(flag)}
                       title={FLAG_TITLES[flag]}
                     >
-                      <span className="records-table-letter">{FLAG_LABELS[flag][0]}</span>
+                      <span className="records-table-letter">{METRIC_LABELS[flag][0]}</span>
                       <span className="records-table-flag-glyph">{state ? FLAG_GLYPHS[state] : '−'}</span>
                     </th>
                   )
@@ -516,7 +496,7 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
                   row.original.smart ?? row.original.full,
                   row.original.categories,
                   customNames ? `Custom: ${customNames}` : null,
-                  play ? 'Click to view solution replay' : null,
+                  play ? 'Replay solution' : null,
                 ].filter(Boolean).join('\n')
                 return (
                   <tr
@@ -560,13 +540,13 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
                     ))}
                     {flagOrder.map((flag) => (
                       <td key={flag} className={`records-table-td records-table-td-flag records-table-flag-${flag}`}>
-                        {row.original.score?.[flag] == null ? (
-                          <span title={flag === 'looping' ? 'Looping unknown (legacy score or unfinished steady-state analysis)' : `${FLAG_LABELS[flag]} unavailable`}>–</span>
+                        {row.original.score[flag] == null ? (
+                          <span title={flag === 'looping' ? 'Looping unknown (legacy score or unfinished steady-state analysis)' : `${METRIC_LABELS[flag]} unavailable`}>–</span>
                         ) : row.original.score[flag] && (
                           <span
                             className="records-table-flag-dot"
                             style={{ background: flagColors[flag] }}
-                            title={FLAG_LABELS[flag]}
+                            title={METRIC_LABELS[flag]}
                           />
                         )}
                       </td>
@@ -591,7 +571,9 @@ function RecordsGrid({ shared, onPlayRecord, onPlayUserSolution, ollb = false }:
                 )
               })}
               {rows.length === 0 && (
-                <tr><td className="records-table-empty" colSpan={visibleChain.length + flagOrder.length + 2}>No records</td></tr>
+                <tr><td className="records-table-empty" colSpan={visibleChain.length + flagOrder.length + 2}>
+                  {shared.records.length || shared.puzzleUserRecords.length ? 'No records match the current filters' : 'No records yet'}
+                </td></tr>
               )}
             </tbody>
           </table>

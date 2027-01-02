@@ -14,11 +14,14 @@ const water = {
 // With no IndexedDB, the app keeps the original in this session.
 await saveUserSolution(water, new File([bytes], water.fileName));
 
-async function send(records, author = ' Alice ', comments = new Map()) {
+async function send(records, author = ' Alice ', comments = new Map(), batches = []) {
   const results = [];
-  await submitFrontier(records, author, comments, (record, receipt) => {
-    assert.equal(record, records[results.length]);
-    results.push(receipt);
+  await submitFrontier(records, author, comments, batch => {
+    batches.push(batch.length);
+    for (const [record, receipt] of batch) {
+      assert.equal(record, records[results.length]);
+      results.push(receipt);
+    }
   });
   assert.equal(results.length, records.length);
   return results;
@@ -88,7 +91,9 @@ test('sequential requests fit both 200 solutions and 4 MiB including multipart o
     pending = false;
     return Response.json({results: Array.from({length: count}, () => ({status: 'NOTHING_BEATEN'}))});
   });
-  const results = await send(records, '名'.repeat(128), comments);
+  const batches = [];
+  const results = await send(records, '名'.repeat(128), comments, batches);
+  assert.deepEqual(batches, sizes);
   assert.ok(results.every(r => r.status === 'NOTHING_BEATEN'));
   assert.deepEqual(sent, [...comments.values()]);
   assert.equal(sizes[0], 200);
@@ -113,4 +118,17 @@ test('a failed or uncertain batch stops later submissions and never retries', as
     assert.equal(results.at(-1).status, 'NOT_SENT');
     assert.match(results.at(-1).error, /Stopped/);
   }
+});
+
+test('a later timeout keeps earlier receipts and reports all remaining rows in one update', async t => {
+  const confirmed = Array.from({length: 200}, (_, i) => ({status: 'SUCCESS', id: i + 1}));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, {status: 504}));
+  fetch.mock.mockImplementationOnce(async () => Response.json({results: confirmed}));
+  const batches = [];
+  const results = await send(Array(401).fill(water), 'Alice', new Map(), batches);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.deepEqual(batches, [200, 201]);
+  assert.deepEqual(results.slice(0, 200), confirmed);
+  assert.ok(results.slice(200, 400).every(r => r.status === 'UNKNOWN'));
+  assert.equal(results[400].status, 'NOT_SENT');
 });

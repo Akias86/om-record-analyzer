@@ -1,8 +1,57 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {act, createElement as h} from 'react';
+import {createDom} from './helpers/dom.mjs';
 import {importTs} from './helpers/import-ts.mjs';
 
-const {fetchRecords, fetchRecordsWithStatus} = await importTs(new URL('../src/api/om.ts', import.meta.url));
+const {fetchRecords, fetchRecordsWithStatus, getPuzzleTree, getPuzzleMap, getPuzzleMeta} =
+  await importTs(new URL('../src/api/om.ts', import.meta.url));
+const {usePuzzleRecords} = await importTs(new URL('../src/state/usePuzzleRecords.ts', import.meta.url));
+const {UserSolutionsProvider} = await importTs(new URL('../src/state/userSolutions.tsx', import.meta.url));
+
+test('puzzle records load independently of the metrics endpoint and ignore late replies', async t => {
+  const dom = createDom(t);
+  const first = Promise.withResolvers();
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url);
+    if (url.includes('/P007/')) return first.promise;
+    if (url.includes('/P008/')) return Response.json([{id: 'gold', puzzle: {id: 'P008', type: 'NORMAL'}}]);
+    return new Response(null, {status: 503});
+  });
+  function Screen({id}) {
+    const {records, recordsReady, error} = usePuzzleRecords(id);
+    return error ?? (recordsReady ? records[0].id : 'loading');
+  }
+  const open = id => dom.render(h(UserSolutionsProvider, null, h(Screen, {id})));
+  await open('P007');
+  assert.equal(dom.container.textContent, 'loading');
+  await open('P008');
+  assert.equal(dom.container.textContent, 'gold');
+  await act(async () => first.resolve(Response.json([{id: 'water', puzzle: {id: 'P007'}}])));
+  assert.equal(dom.container.textContent, 'gold');
+  await open('P009');
+  assert.equal(dom.container.textContent, 'API error: 503');
+  assert.deepEqual(requests, ['P007', 'P008', 'P009'].map(id => `/api/om/puzzle/${id}/records?includeFrontier=true`));
+});
+
+test('sidebar and metadata share one directory after a failed request, with aliases only in the lookup', async t => {
+  const group = {id: 'I', displayName: 'Chapter I', collection: {id: 'campaign', displayName: 'Campaign'}};
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json([
+    {id: 'P007', group, altIds: ['old', 'P008']}, {id: 'P008', group},
+    {id: 'P009', group: {...group, collection: {id: 'journal', displayName: 'Journal'}}},
+  ]));
+  fetch.mock.mockImplementationOnce(async () => new Response(null, {status: 503}));
+  await assert.rejects(getPuzzleTree(), /503/);
+  const tree = await getPuzzleTree();
+  assert.deepEqual(tree[0].groups[0].puzzles.map(p => p.id), ['P007', 'P008']);
+  assert.equal(tree[1].groups[0].collectionId, 'journal');
+  assert.deepEqual(tree[1].groups[0].puzzles.map(p => p.id), ['P009']);
+  assert.equal((await getPuzzleMap()).get('old').id, 'P007');
+  assert.equal(await getPuzzleMeta('old'), undefined);
+  assert.equal((await getPuzzleMeta('P008')).id, 'P008');
+  assert.equal(fetch.mock.callCount(), 2);
+});
 
 test('failed leaderboard requests release deduplication without an unhandled cleanup rejection', async () => {
   const previous = globalThis.fetch;

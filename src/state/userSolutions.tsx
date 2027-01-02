@@ -41,7 +41,7 @@ interface UserSolutionsContextValue {
 const FRONTIER_PREFIX = isOllbPage ? 'ollb-user-solutions-frontier:' : 'om-user-solutions-frontier:'
 const FRONTIER_STORAGE_KEY = FRONTIER_PREFIX + 'v2'
 const FRONTIER_PUZZLE_PREFIX = FRONTIER_PREFIX + 'puzzle:'
-const SAVE_WARNING = 'Some solutions could not be saved in this browser. Keep this tab open to use them, or re-upload them after reloading.'
+const SAVE_WARNING = 'Some solutions could not be saved in this browser. Keep this tab open to use them, or import them again after reloading.'
 
 const UserSolutionsContext = createContext<UserSolutionsContextValue | null>(null)
 

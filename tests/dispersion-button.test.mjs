@@ -8,10 +8,10 @@ const {DispersionButton} = await importTs(new URL('../src/components/DispersionB
 
 test('DispersionButton renders an accessible link and falls back cleanly without WebGL2', async t => {
   const {container, render} = createDom(t);
-  await render(h(DispersionButton, {href: '/llm/', label: 'LLM Leaderboard'}));
+  await render(h(DispersionButton, {href: '/llm/', label: 'LLM leaderboard'}));
   const link = container.querySelector('a[href="/llm/"]');
   assert.ok(link);
-  assert.equal(link.textContent, 'LLM Leaderboard');
+  assert.equal(link.textContent, 'LLM leaderboard');
   assert.ok(link.classList.contains('dispersion-btn--lg'));
   assert.equal(link.querySelector('canvas').dataset.ready, undefined);
   assert.ok(link.querySelector('.dispersion-btn-fallback'));
@@ -20,7 +20,7 @@ test('DispersionButton renders an accessible link and falls back cleanly without
 
 test('DispersionButton sizes the canvas margin for compact header placement', async t => {
   const {container, render} = createDom(t);
-  await render(h(DispersionButton, {href: '/llm/', label: 'LLM Leaderboard', size: 'sm'}));
+  await render(h(DispersionButton, {href: '/llm/', label: 'LLM leaderboard', size: 'sm'}));
   const link = container.querySelector('a[href="/llm/"]');
   assert.ok(link.classList.contains('dispersion-btn--sm'));
   const canvas = link.querySelector('canvas');

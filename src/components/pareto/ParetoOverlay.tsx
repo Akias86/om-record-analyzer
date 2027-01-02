@@ -8,31 +8,22 @@ export function ParetoOverlay({ paretoPoints }: { paretoPoints: ParetoPoint[] })
 
   if (!plotArea || !xScale || !yScale || paretoPoints.length === 0) return null
 
-  const sorted = paretoPoints.toSorted((a, b) => a.x - b.x)
   const plotTop = plotArea.y
   const plotBottom = plotArea.y + plotArea.height
   const plotLeft = plotArea.x
   const plotRight = plotArea.x + plotArea.width
 
-  let stepD = `M${xScale(sorted[0].x)},${plotTop}`
-  stepD += ` L${xScale(sorted[0].x)},${yScale(sorted[0].y)}`
-  for (let i = 1; i < sorted.length; i++) {
-    stepD += ` L${xScale(sorted[i].x)},${yScale(sorted[i - 1].y)}`
-    stepD += ` L${xScale(sorted[i].x)},${yScale(sorted[i].y)}`
+  // computeParetoFrontier already returns the boundary in ascending X order.
+  let x = xScale(paretoPoints[0].x)
+  let steps = `${x},${plotTop}`
+  for (let i = 0; i < paretoPoints.length; i++) {
+    const y = yScale(paretoPoints[i].y)
+    steps += ` L${x},${y}`
+    x = i + 1 < paretoPoints.length ? xScale(paretoPoints[i + 1].x) : plotRight
+    steps += ` L${x},${y}`
   }
-  stepD += ` L${plotRight},${yScale(sorted[sorted.length - 1].y)}`
-
-  let shadeD = `M${plotLeft},${plotTop}`
-  shadeD += ` L${xScale(sorted[0].x)},${plotTop}`
-  shadeD += ` L${xScale(sorted[0].x)},${yScale(sorted[0].y)}`
-  for (let i = 1; i < sorted.length; i++) {
-    shadeD += ` L${xScale(sorted[i].x)},${yScale(sorted[i - 1].y)}`
-    shadeD += ` L${xScale(sorted[i].x)},${yScale(sorted[i].y)}`
-  }
-  shadeD += ` L${plotRight},${yScale(sorted[sorted.length - 1].y)}`
-  shadeD += ` L${plotRight},${plotBottom}`
-  shadeD += ` L${plotLeft},${plotBottom}`
-  shadeD += ` Z`
+  const stepD = `M${steps}`
+  const shadeD = `M${plotLeft},${plotTop} L${steps} L${plotRight},${plotBottom} L${plotLeft},${plotBottom} Z`
 
   return (
     <g style={{ pointerEvents: 'none' }}>

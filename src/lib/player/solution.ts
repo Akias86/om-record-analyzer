@@ -5,7 +5,7 @@ export async function loadSolutionBytes(url: string | null, localKey: string | u
   if (localKey) {
     const bytes = await readUserSolutionFile(localKey)
     signal.throwIfAborted()
-    if (!bytes?.byteLength) throw new Error('This local solution file is unavailable. Re-upload the .solution file and reopen the player.')
+    if (!bytes?.byteLength) throw new Error('Local solution file unavailable. Import the .solution file again and reopen the player.')
     return bytes
   }
   if (!url) throw new Error('No solution file is available')

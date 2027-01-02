@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 
-// Stable callbacks identify requests. Never display the previous puzzle while
-// the new one loads, even on the render before the effect runs.
+// A stable load callback identifies the request, including before its effect runs.
 export function useRequest<T>(load: ((signal: AbortSignal) => Promise<T>) | null) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ load: typeof load; attempt: number; data?: T; error?: string }>()

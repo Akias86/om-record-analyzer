@@ -4,7 +4,7 @@ import { IconButton } from '@astryxdesign/core/IconButton'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { Text } from '@astryxdesign/core/Text'
 import { ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react'
-import { BOOL_SCORE_KEYS } from '../../types'
+import { BOOL_SCORE_KEYS, METRIC_LABELS } from '../../types'
 import type { useParetoChartState } from './useParetoChartState'
 import type { useChartControlsPanel } from './useChartControlsPanel'
 
@@ -19,8 +19,8 @@ export function ChartControls({ state: s, panel, ollb }: ChartControlsProps) {
   const panelId = `${id}-settings`
   const ready = s.xMetric !== '' && s.yMetric !== ''
   const axes = [
-    { key: 'x', label: 'X Axis', metric: s.xMetric, onMetric: s.setXMetricFromEvent, scale: s.xScale, onScale: s.setXScale },
-    { key: 'y', label: 'Y Axis', metric: s.yMetric, onMetric: s.setYMetricFromEvent, scale: s.yScale, onScale: s.setYScale },
+    { key: 'x', label: 'X axis', metric: s.xMetric, onMetric: s.setXMetricFromEvent, scale: s.xScale, onScale: s.setXScale },
+    { key: 'y', label: 'Y axis', metric: s.yMetric, onMetric: s.setYMetricFromEvent, scale: s.yScale, onScale: s.setYScale },
   ]
 
   return (
@@ -114,8 +114,8 @@ export function ChartControls({ state: s, panel, ollb }: ChartControlsProps) {
                     className="pareto-chart-select"
                   >
                     {!ollb && <option value="">Select metric…</option>}
-                    {s.metricOptions.map(({ key, label }) => (
-                      <option key={key} value={key}>{label}</option>
+                    {s.availableMetrics.map((key) => (
+                      <option key={key} value={key}>{METRIC_LABELS[key]}</option>
                     ))}
                   </select>
                 </div>
@@ -126,7 +126,7 @@ export function ChartControls({ state: s, panel, ollb }: ChartControlsProps) {
               <h3 id={`${id}-filters`}>Filters</h3>
               {(ollb ? ['trackless'] as const : BOOL_SCORE_KEYS).map((key) => (
                 <div key={key} className="pareto-chart-filter-control" role="group" aria-labelledby={`${id}-${key}`}>
-                  <span id={`${id}-${key}`} className="pareto-chart-filter-label">{s.getLabel(key)}</span>
+                  <span id={`${id}-${key}`} className="pareto-chart-filter-label">{METRIC_LABELS[key]}</span>
                   <div className="pareto-chart-segmented pareto-chart-filter-options">
                     {(['any', 'true', 'false'] as const).map((value) => (
                       <button
@@ -148,19 +148,17 @@ export function ChartControls({ state: s, panel, ollb }: ChartControlsProps) {
             {ready ? (
               <>
                 <span className="pareto-chart-record-count">
-                  <strong>{s.allPoints.length}</strong> {ollb && s.allPoints.length === 1 ? 'record' : 'records'}
+                  <strong>{s.allPoints.length}</strong> {s.allPoints.length === 1 ? 'record' : 'records'}
                 </span>
                 <Text type="supporting" size="xsm">
-                  {ollb ? 'On OLLB frontier' : s.manifold ? `On ${s.manifold.label} frontier` : 'No frontier selected'}
+                  {ollb ? 'Pareto frontier' : s.manifold ? `${s.manifold.label} frontier` : 'No frontier selected'}
                 </Text>
                 {(ollb || s.manifold) && (
                   <Text type="supporting" size="xsm" hasTabularNumbers>
-                    {ollb
-                      ? `2D boundary · ${s.boundaryPoints.length} ${s.boundaryPoints.length === 1 ? 'point' : 'points'}`
-                      : `${s.boundaryPoints.length} on 2D boundary`}
+                    2D boundary · {s.boundaryPoints.length} {s.boundaryPoints.length === 1 ? 'point' : 'points'}
                   </Text>
                 )}
-                {ollb && s.puzzleUserRecords.length > 0 && (
+                {s.puzzleUserRecords.length > 0 && (
                   <Text type="supporting" size="xsm" hasTabularNumbers>
                     Your solutions · {s.userPoints.length} / {s.puzzleUserRecords.length}
                   </Text>

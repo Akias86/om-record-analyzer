@@ -196,11 +196,11 @@ test('clearing removes both persistent and session-only solution files', async (
   assert.equal(await readUserSolutionFile('test-disk'), null);
 });
 
-test('missing local files do not fall through to a remote URL and explain re-uploading', async () => {
+test('missing local files prompt another import without falling through to a remote URL', async () => {
   const previous = globalThis.fetch;
   globalThis.fetch = () => { throw new Error('Must not fetch'); };
   try {
-    await assert.rejects(loadSolutionBytes('https://example.com/remote.solution', 'missing', new AbortController().signal), /Re-upload/);
+    await assert.rejects(loadSolutionBytes('https://example.com/remote.solution', 'missing', new AbortController().signal), /Import the \.solution file again/);
     await assert.rejects(loadSolutionBytes(null, undefined, new AbortController().signal), /No solution file/);
   } finally { globalThis.fetch = previous; }
 });

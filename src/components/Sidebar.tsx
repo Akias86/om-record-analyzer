@@ -17,7 +17,9 @@ import { getPuzzleTree } from '../api/om'
 import type { CollectionTreeNode } from '../api/om'
 import { PUZZLE_TYPE_LABELS } from '../types'
 import { useUserSolutions } from '../state/userSolutions'
+import { useRequest } from '../state/useRequest'
 import { getManifold } from '../lib/manifold'
+import { APP_NAME, COMMUNITY_BOARD, LLM_BOARD, llmPages } from '../lib/labels'
 import './Sidebar.css'
 
 // iOS Safari (incl. iPadOS desktop mode) has no folder picker: webkitdirectory
@@ -34,18 +36,8 @@ interface SidebarProps {
 }
 
 export default function Sidebar(props: SidebarProps) {
-  const [tree, setTree] = useState<CollectionTreeNode[]>([])
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    getPuzzleTree()
-      .then((data) => {
-        setTree(data)
-        setLoading(false)
-      })
-      .catch(() => setLoading(false))
-  }, [])
-
-  return <PuzzleSidebar {...props} tree={tree} loading={loading} footer={<SolutionUpload {...props} />} />
+  const { data: tree, error } = useRequest(getPuzzleTree)
+  return <PuzzleSidebar {...props} tree={tree ?? []} loading={!tree && !error} footer={<SolutionUpload {...props} />} />
 }
 
 export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFrontier }: SidebarProps & {
@@ -130,9 +122,9 @@ export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFront
         icon={<Upload size={14} />}
         isLoading={uploading}
         isDisabled={uploading}
-        label={frontierLoading && progress?.done === progress?.total ? 'Checking frontier'
+        label={frontierLoading && progress?.done === progress?.total ? 'Checking frontier…'
           : uploading ? `Verifying ${progress?.done ?? 0}/${progress?.total ?? 0}`
-          : `${onSubmitFrontier ? 'Import' : 'Upload'} .solution ${ios ? 'files' : 'folder'}`}
+          : `Import .solution ${ios ? 'files' : 'folder'}`}
         onClick={() => { if (!uploading) inputRef.current?.click() }}
       />
       {uploading && progress && progress.total > 0 && (
@@ -147,9 +139,9 @@ export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFront
       {records.length > 0 && (
         <HStack justify="between" vAlign="center" gap={1.5} className="sidebar-upload-meta">
           <Text type="supporting" size="xsm" hasTabularNumbers>
-            Loaded {records.length}
-            {!uploading && duplicated > 0 ? ` · dup ${duplicated}` : ''}
-            {!uploading && skipped > 0 ? ` · skip ${skipped}` : ''}
+            {records.length} loaded
+            {!uploading && duplicated > 0 ? ` · ${duplicated} duplicate${duplicated === 1 ? '' : 's'}` : ''}
+            {!uploading && skipped > 0 ? ` · ${skipped} skipped` : ''}
             {frontierLoading
               ? ` · frontier ${frontierProgress?.done ?? 0}/${frontierProgress?.total ?? 0}${frontierProgress && frontierProgress.cacheHits > 0 ? ` (${frontierProgress.cacheHits} cached)` : ''}`
               : ''}
@@ -184,7 +176,7 @@ export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFront
               <HStack gap={1.5} vAlign="center">
                 <Sparkles size={13} className="sidebar-frontier-icon" />
                 <Text type="label" size="sm" color="accent">
-                  {frontierSummary.greenCount} on Pareto frontier
+                  {frontierSummary.greenCount} on the Pareto frontier
                 </Text>
               </HStack>
             }
@@ -197,7 +189,7 @@ export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFront
                     className={`sidebar-frontier-row${selectedPuzzleId === r.puzzleId ? ' active' : ''}`}
                     onClick={() => onSelectPuzzle(r.puzzleId)}
                   >
-                    <span className="sidebar-frontier-name">{r.solutionName ?? '(unnamed)'}</span>
+                    <span className="sidebar-frontier-name">{r.solutionName || 'Untitled'}</span>
                     <span className="sidebar-frontier-puzzle">{r.puzzleId}</span>
                   </button>
                   <span className="sidebar-frontier-chips">
@@ -221,9 +213,9 @@ export function SolutionUpload({ selectedPuzzleId, onSelectPuzzle, onSubmitFront
 }
 
 const ollbPages = [
-  { view: 'overview', label: 'Overview', href: '#/', icon: LayoutDashboard },
-  { view: 'recent', label: 'Recent uploads', href: '#/recent', icon: History },
-  { view: 'weekly', label: 'Weekly challenge', href: '#/weekly', icon: Trophy },
+  { view: 'overview', href: '#/', icon: LayoutDashboard },
+  { view: 'recent', href: '#/recent', icon: History },
+  { view: 'weekly', href: '#/weekly', icon: Trophy },
 ] as const
 
 interface PuzzleSidebarProps extends SidebarProps {
@@ -274,6 +266,7 @@ const PuzzleRow = memo(function PuzzleRow({ puzzle, selected, onSelectPuzzle, pa
 export function PuzzleSidebar({
   tree, loading, footer, ollb, ollbView, onNavigate, selectedPuzzleId, onSelectPuzzle, expandCollectionId, expandGroupId,
 }: PuzzleSidebarProps) {
+  const board = ollb ? LLM_BOARD : COMMUNITY_BOARD
   const [expandedCollections, setCollectionOpen] = useExpandedItems(expandCollectionId)
   const [expandedGroups, setGroupOpen] = useExpandedItems(expandGroupId)
   const [search, setSearch] = useState('')
@@ -367,12 +360,12 @@ export function PuzzleSidebar({
 
   return (
     <SideNav
-      aria-label={ollb ? 'Leaderboard navigation' : 'Puzzle navigation'}
+      aria-label={board}
       resizable={{ defaultWidth: 296, minWidth: 244, maxWidth: 420, autoSaveId: ollb ? 'ollb-sidebar-width' : 'om-sidebar-width' }}
       header={
         <SideNavHeading
-          heading="OM Record Analyzer"
-          subheading={ollb ? 'Opus Magnum LLM Leaderboard' : 'Opus Magnum Leaderboard'}
+          heading={APP_NAME}
+          subheading={board}
           icon={
             <span className="sidebar-brand-mark" aria-hidden="true">
               <FlaskConical size={17} />
@@ -384,8 +377,8 @@ export function PuzzleSidebar({
         <VStack className="sidebar-top-content">
           {ollb ? (
             <VStack gap={0.5}>
-              {ollbPages.map(({ view, label, href, icon: Icon }) => (
-                <SideNavItem key={view} size="sm" label={label} icon={<Icon size={16} />}
+              {ollbPages.map(({ view, href, icon: Icon }) => (
+                <SideNavItem key={view} size="sm" label={llmPages[view]} icon={<Icon size={16} />}
                   href={href} isSelected={ollbView === view}
                   onClick={event => {
                     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -395,7 +388,7 @@ export function PuzzleSidebar({
             </VStack>
           ) : (
             <HStack className="sidebar-llm-slot">
-              <DispersionButton size="sm" href="/llm/" label="LLM Leaderboard" />
+              <DispersionButton size="sm" href="/llm/" label={LLM_BOARD} />
             </HStack>
           )}
           <VStack className="sidebar-search-box">
@@ -407,7 +400,7 @@ export function PuzzleSidebar({
               hasClear
               size="sm"
               width="100%"
-              placeholder="Search puzzles..."
+              placeholder="Search puzzles…"
               value={search}
               onChange={(val) => setSearch(val)}
             />
@@ -418,7 +411,7 @@ export function PuzzleSidebar({
     >
       {loading ? (
         <VStack padding={4} align="center">
-          <Spinner size="md" label="Loading puzzles..." />
+          <Spinner size="md" label="Loading puzzles…" />
         </VStack>
       ) : catalog}
     </SideNav>

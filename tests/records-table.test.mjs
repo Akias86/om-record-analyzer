@@ -31,7 +31,7 @@ function sharedRecords() {
   return {
     records: [{id: 'leaderboard', puzzle: {id: 'P007', type: 'NORMAL'}, score,
       smartFormattedScore: '40g/143c/12a', fullFormattedScore: '40g/143c/12a'}],
-    recordsReady: true, loading: false, error: null, puzzleType: 'NORMAL', metrics: [],
+    recordsReady: true, loading: false, error: null, puzzleType: 'NORMAL',
     puzzleUserRecords: users,
     userFrontierByManifold: new Map([
       ['VICTORY_AREA', new Set([users[0].id])],
@@ -44,13 +44,14 @@ const pathStyle = path => Object.fromEntries(
   ['d', 'fill', 'fill-opacity', 'stroke', 'stroke-width'].map(key => [key, path.getAttribute(key)]),
 );
 
-test('Records uses the same red/green diamonds as Pareto Chart in both score modes', async t => {
+test('Records uses the same red/green diamonds as Pareto chart in both score modes', async t => {
   const dom = createDom(t);
   await dom.render(h(Fragment, null,
     h(RecordsTable, {shared: sharedRecords(), onPlayRecord() {}, onPlayUserSolution() {}}),
     h('svg', {'data-chart': 'green'}, h(GreenDiamond, {cx: 0, cy: 0})),
     h('svg', {'data-chart': 'red'}, h(RedDiamond, {cx: 0, cy: 0})),
   ));
+  assert.equal(dom.container.querySelector('.records-table-count').textContent, '1 record · 2 yours');
   const chart = color => dom.container.querySelector(`[data-chart="${color}"] path`);
   const assertMarkers = colors => {
     const rows = [...dom.container.querySelectorAll('.records-table-row-user')];
@@ -87,6 +88,23 @@ test('diamond clicks and keyboard activation still play the selected user record
   }
   assert.equal(play.mock.callCount(), 3);
   for (const call of play.mock.calls) assert.equal(call.arguments[0], selected);
+});
+
+test('community columns, sort order and counts follow local scores when public records are empty', async t => {
+  const {container, render} = createDom(t);
+  const shared = sharedRecords();
+  shared.records = [];
+  shared.puzzleUserRecords[0].score.rate = null;
+  shared.puzzleUserRecords.reverse();
+  await render(h(RecordsTable, {shared, onPlayUserSolution() {}}));
+  const cells = () => [...container.querySelectorAll('tbody tr')].map(row =>
+    [...row.querySelectorAll('.records-table-td-num')].map(cell => cell.textContent));
+  assert.deepEqual(cells().map(row => row.slice(0, 2)), [['40', '143'], ['41', '143']]);
+  assert.equal(container.querySelector('.records-table-count').textContent, '0 records · 2 yours');
+
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === '@∞').click());
+  assert.deepEqual(cells().map(row => row.slice(0, 2)), [['41', '24']]);
+  assert.equal(container.querySelector('.records-table-count').textContent, '0 records · 1 yours');
 });
 
 test('OLLB shows local scores and replays even when the public frontier is empty', async t => {

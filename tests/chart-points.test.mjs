@@ -2,11 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {importTs} from './helpers/import-ts.mjs';
 
-const {classifyPoint, groupPointsByClass} = await importTs(new URL('../src/components/pareto/points.ts', import.meta.url));
+const {classifyPoint, computeParetoFrontier, groupPointsByClass} = await importTs(new URL('../src/components/pareto/points.ts', import.meta.url));
 const {CLASS_ORDER, CLASS_COLOR, CLASS_FRONTIER_COLOR, USER_GREEN, USER_RED} = await importTs(new URL('../src/components/pareto/constants.ts', import.meta.url));
 const point = (overrides = {}) => ({
   x: 1, y: 1, id: 'point', score: null, categories: null, recordIndex: 0,
   overlap: false, trackless: false, looping: false, ...overrides,
+});
+
+test('the overlay receives one point per boundary step in ascending X order', () => {
+  const left = point({x: 1, y: 4});
+  const right = point({x: 3, y: 2});
+  const points = [right, point({x: 1, y: 6}), left, point({x: 3, y: 2}), point({x: 2, y: 5})];
+  assert.deepEqual(computeParetoFrontier(points), [left, right]);
+  assert.equal(points[0], right, 'the original record order is preserved for replay');
 });
 
 test('Pareto legend follows O → T → L → normal with updated class colors and unchanged user colors', () => {

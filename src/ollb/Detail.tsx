@@ -21,7 +21,7 @@ export default function Detail({ menu, puzzle, records, onPlay, onPlayUserSoluti
   const tabs = usePuzzleView('ollb:view')
   const local = useLocalRecords(puzzle.id, records, !loading, puzzleType(puzzle), true)
   const shared = useMemo<PuzzleRecordsData>(() => ({
-    records, recordsReady: !loading, loading, error: null, metrics: [], ...local,
+    records, recordsReady: !loading, loading, error: null, ...local,
   }), [records, loading, local])
   const playRecord = useCallback((row: OmRecordDTO) => {
     if (row.id) onPlay(replayHash(puzzle.id, row.id))

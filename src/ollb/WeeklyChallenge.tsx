@@ -12,9 +12,10 @@ import { Heading, Text } from '@astryxdesign/core/Text'
 import { Info, RefreshCw } from 'lucide-react'
 import { PageHeader } from '../components/PuzzleWorkspace'
 import { puzzleHash } from '../lib/routes'
+import { LLM_BOARD, llmPages } from '../lib/labels'
 import { getWeeklyChallenge, type Puzzle } from './api'
 import { followReplay, replayHash } from './navigation'
-import { useRequest } from './useRequest'
+import { useRequest } from '../state/useRequest'
 
 const labels = { G: 'Cost', C: 'Cycles', A: 'Area', I: 'Instructions' }
 const localTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
@@ -105,7 +106,7 @@ export function WeeklyChallenge({ menu, puzzles, onPlay }: Props) {
   const { data, error, retry } = useRequest(load)
   return (
     <section className="app-content ollb-content">
-      <PageHeader title="Weekly challenge" subtitle="Opus Magnum LLM Leaderboard" actions={<>
+      <PageHeader title={llmPages.weekly} subtitle={LLM_BOARD} actions={<>
         {menu}
         <Button variant="secondary" size="sm" label="Refresh challenge" icon={<RefreshCw size={14} />}
           isIconOnly isDisabled={data === undefined && !error} onClick={retry} />
@@ -124,7 +125,7 @@ export function WeeklyChallenge({ menu, puzzles, onPlay }: Props) {
           {error ? <EmptyState title="Could not load weekly challenge" description={error}
             actions={<Button label="Retry" onClick={retry} />} />
             : data === null ? <EmptyState title="No challenge last week" />
-            : <Spinner label="Loading weekly challenge..." />}
+            : <Spinner label="Loading weekly challenge…" />}
         </section>
       )}
     </section>

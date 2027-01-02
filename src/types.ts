@@ -50,13 +50,6 @@ export interface OmRecordDTO {
   lastModified: string | null
 }
 
-export interface OmMetricDTO {
-  id: string
-  displayName: string
-  description: string
-  type: string
-}
-
 export const NUMERIC_SCORE_KEYS = [
   'cost',
   'instructions',
@@ -92,7 +85,7 @@ export const PUZZLE_TYPE_LABELS: Record<string, string> = {
   POLYMER_SKEW: 'POLY-S',
 }
 
-export const METRIC_LABELS: Record<string, string> = {
+export const METRIC_LABELS: Record<NumericScoreKey | BoolScoreKey, string> = {
   cost: 'Cost',
   instructions: 'Instructions',
   cycles: 'Cycles',

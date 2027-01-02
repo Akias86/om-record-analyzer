@@ -157,7 +157,7 @@ export default function CategoryManager({
     <VStack ref={rootRef} className="category-manager" style={{ top: position.top, right: position.right }}>
       <VStack className="category-manager-scroll" isScrollable>
         <div className="category-manager-header">
-          <Text type="label">Custom Categories</Text>
+          <Text type="label">Custom categories</Text>
           <IconButton
             variant="ghost"
             size="sm"

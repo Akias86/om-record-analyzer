@@ -1,15 +1,10 @@
-import type { OmRecordDTO, OmMetricDTO } from '../types'
+import type { OmRecordDTO } from '../types'
 import { normalizeScore } from '../lib/scores'
 
 const BASE = '/api/om'
-const CACHE_PREFIX = 'om-cache:'
-
-interface CacheEntry {
-  data: unknown
-  timestamp: number
-}
-
-const DEFAULT_TTL = 86400 // seconds, 1 day (local cache for stable endpoints)
+const PUZZLES_URL = `${BASE}/puzzles`
+const PUZZLES_CACHE_KEY = `om-cache:${PUZZLES_URL}`
+const PUZZLES_TTL = 24 * 60 * 60 * 1000
 
 // Cache status reported by the Worker via the `x-om-cache` response header.
 // `hit` = served from the Worker edge cache, `miss` = fetched upstream and
@@ -19,86 +14,21 @@ type CacheStatus = 'hit' | 'miss' | 'bypass'
 
 interface RequestOptions {
   useCache?: boolean
-  ttl?: number // seconds, local (localStorage) TTL
-  // Use the browser localStorage cache. Stable, low-volume endpoints
-  // (metrics, puzzle list) keep this on for instant loads. The records
-  // path turns it off so the Worker edge cache is the single source of
-  // truth and the `x-om-cache` status header is meaningful.
-  localCache?: boolean
 }
 
-// In-flight dedup: identical concurrent requests share a single Promise so
-// we never issue two network calls for the same URL at the same time.
-const inflight = new Map<string, Promise<FetchResult<unknown>>>()
-
-interface FetchResult<T> {
-  data: T
+interface RecordsResult {
+  data: OmRecordDTO[]
   cache: CacheStatus
 }
 
-function readCache(key: string): CacheEntry | null {
-  try {
-    const raw = localStorage.getItem(CACHE_PREFIX + key)
-    if (!raw) return null
-    return JSON.parse(raw) as CacheEntry
-  } catch {
-    return null
-  }
+async function request(url: string, useCache = true) {
+  // Browsers may set Cache-Control on reload. Only an explicit header should bypass the Worker cache.
+  const res = await fetch(url, useCache ? undefined : { headers: { 'X-OM-Bypass-Cache': '1' } })
+  if (!res.ok) throw new Error(`API error: ${res.status}`)
+  return res
 }
 
-function writeCache(key: string, entry: CacheEntry): void {
-  try {
-    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(entry))
-  } catch { /* storage full, ignore */ }
-}
-
-async function getWithStatus<T>(url: string, options?: RequestOptions): Promise<FetchResult<T>> {
-  const { useCache = true, ttl = DEFAULT_TTL, localCache = true } = options ?? {}
-
-  // Fresh (bypass) and cached requests for the same URL must not share a
-  // result: the chart's freshness guarantee would silently become a cache hit.
-  const inflightKey = useCache ? url : `${url}#fresh`
-  const pending = inflight.get(inflightKey)
-  if (pending) return pending as Promise<FetchResult<T>>
-
-  // Local (localStorage) fast path for stable endpoints.
-  if (localCache && useCache) {
-    const entry = readCache(url)
-    if (entry !== null && Date.now() - entry.timestamp < ttl * 1000) {
-      return { data: entry.data as T, cache: 'hit' }
-    }
-  }
-
-  // `useCache: false` tells the Worker to bypass its edge cache and fetch
-  // the latest leaderboard from upstream (used by the chart view). We use a
-  // custom header instead of `Cache-Control: no-cache` because the browser
-  // (DevTools "Disable cache" or a hard refresh) injects that header into
-  // every request, which would wrongly bypass the batch-upload path too.
-  const headers: Record<string, string> = useCache ? {} : { 'X-OM-Bypass-Cache': '1' }
-  const p = (async () => {
-    const res = await fetch(url, { headers })
-    if (!res.ok) throw new Error(`API error: ${res.status}`)
-    const data = await res.json() as T
-    const status = res.headers.get('x-om-cache')
-    const cache: CacheStatus = status === 'hit' || status === 'miss' || status === 'bypass' ? status : 'miss'
-    if (localCache && useCache) {
-      writeCache(url, { data, timestamp: Date.now() })
-    }
-    return { data, cache }
-  })()
-
-  inflight.set(inflightKey, p as Promise<FetchResult<unknown>>)
-  // A detached finally() would create an unhandled rejected promise on API
-  // failure, even when the caller handles it (including during local playback).
-  void p.then(() => { inflight.delete(inflightKey) }, () => { inflight.delete(inflightKey) })
-  return p as Promise<FetchResult<T>>
-}
-
-async function get<T>(url: string, options?: RequestOptions): Promise<T> {
-  return (await getWithStatus<T>(url, options)).data
-}
-
-const RECORDS_URL = (puzzleId: string) => `${BASE}/puzzle/${encodeURIComponent(puzzleId)}/records?includeFrontier=true`
+const inflight = new Map<string, Promise<RecordsResult>>()
 
 // Records bypass the localStorage cache; the Worker edge cache (30 min TTL)
 // is the source of truth so the returned `x-om-cache` status is meaningful.
@@ -106,25 +36,36 @@ export function fetchRecords(puzzleId: string, options?: RequestOptions): Promis
   return fetchRecordsWithStatus(puzzleId, options).then(({ data }) => data)
 }
 
-// Same as fetchRecords but exposes the Worker cache status, used by the
-// batch-upload frontier summary to report how many puzzles were served
-// from the edge cache.
-export async function fetchRecordsWithStatus(puzzleId: string, options?: RequestOptions): Promise<FetchResult<OmRecordDTO[]>> {
-  const result = await getWithStatus<OmRecordDTO[]>(RECORDS_URL(puzzleId), { localCache: false, ...options })
-  return {
-    ...result,
-    data: result.data.map((record) => ({ ...record, score: record.score ? normalizeScore(record.score) : null })),
+export async function fetchRecordsWithStatus(puzzleId: string, { useCache = true }: RequestOptions = {}): Promise<RecordsResult> {
+  const url = `${BASE}/puzzle/${encodeURIComponent(puzzleId)}/records?includeFrontier=true`
+  // The chart's fresh request must never reuse a cached batch lookup.
+  const key = useCache ? url : `${url}#fresh`
+  const pending = inflight.get(key)
+  if (pending) return pending
+
+  const result = request(url, useCache).then(async (res): Promise<RecordsResult> => {
+    const records: OmRecordDTO[] = await res.json()
+    const status = res.headers.get('x-om-cache')
+    return {
+      data: records.map((record) => ({ ...record, score: record.score ? normalizeScore(record.score) : null })),
+      cache: status === 'hit' || status === 'bypass' ? status : 'miss',
+    }
+  })
+  inflight.set(key, result)
+  try {
+    return await result
+  } finally {
+    inflight.delete(key)
   }
 }
 
-export function fetchMetrics(options?: RequestOptions): Promise<OmMetricDTO[]> {
-  return get<OmMetricDTO[]>(`${BASE}/metrics`, options)
-}
-
-interface OmPuzzleListDTO {
+interface PuzzleTreeNode {
   id: string
   displayName: string
   type: string
+}
+
+interface OmPuzzleListDTO extends PuzzleTreeNode {
   group: {
     id: string
     displayName: string
@@ -136,8 +77,20 @@ interface OmPuzzleListDTO {
   altIds?: string[]
 }
 
-function fetchPuzzleList(options?: RequestOptions): Promise<OmPuzzleListDTO[]> {
-  return get<OmPuzzleListDTO[]>(`${BASE}/puzzles`, options)
+async function fetchPuzzleList(): Promise<OmPuzzleListDTO[]> {
+  try {
+    const raw = localStorage.getItem(PUZZLES_CACHE_KEY)
+    if (raw) {
+      const { data, timestamp } = JSON.parse(raw)
+      if (Array.isArray(data) && Date.now() - timestamp < PUZZLES_TTL) return data
+    }
+  } catch { /* storage unavailable or invalid */ }
+  const res = await request(PUZZLES_URL)
+  const data: OmPuzzleListDTO[] = await res.json()
+  try {
+    localStorage.setItem(PUZZLES_CACHE_KEY, JSON.stringify({ data, timestamp: Date.now() }))
+  } catch { /* storage unavailable or full */ }
+  return data
 }
 
 let puzzleMapPromise: Promise<Map<string, OmPuzzleListDTO>> | null = null
@@ -146,8 +99,7 @@ let puzzleMapPromise: Promise<Map<string, OmPuzzleListDTO>> | null = null
 export function getPuzzleMap(): Promise<Map<string, OmPuzzleListDTO>> {
   if (!puzzleMapPromise) {
     puzzleMapPromise = fetchPuzzleList().then((list) => {
-      const map = new Map<string, OmPuzzleListDTO>()
-      for (const p of list) map.set(p.id, p)
+      const map = new Map(list.map(p => [p.id, p]))
       for (const p of list) {
         for (const alias of p.altIds ?? []) {
           if (!map.has(alias)) map.set(alias, p)
@@ -162,17 +114,9 @@ export function getPuzzleMap(): Promise<Map<string, OmPuzzleListDTO>> {
   return puzzleMapPromise
 }
 
-export function getPuzzleMeta(id: string): Promise<OmPuzzleListDTO | undefined> {
-  return getPuzzleMap().then((map) => {
-    const meta = map.get(id)
-    return meta?.id === id ? meta : undefined
-  })
-}
-
-interface PuzzleTreeNode {
-  id: string
-  displayName: string
-  type: string
+export async function getPuzzleMeta(id: string) {
+  const meta = (await getPuzzleMap()).get(id)
+  return meta?.id === id ? meta : undefined
 }
 
 interface GroupTreeNode {
@@ -192,50 +136,18 @@ let treePromise: Promise<CollectionTreeNode[]> | null = null
 
 export function getPuzzleTree(): Promise<CollectionTreeNode[]> {
   if (!treePromise) {
-    treePromise = fetchPuzzleList().then((list) => {
-      const collections = new Map<string, CollectionTreeNode>()
-      const groups = new Map<string, GroupTreeNode>()
-      for (const p of list) {
-        const colId = p.group.collection.id
-        let colNode = collections.get(colId)
-        if (!colNode) {
-          colNode = { id: colId, displayName: p.group.collection.displayName, groups: [] }
-          collections.set(colId, colNode)
-        }
-        const grpKey = `${colId}/${p.group.id}`
-        let grpNode = groups.get(grpKey)
-        if (!grpNode) {
-          grpNode = { id: p.group.id, displayName: p.group.displayName, collectionId: colId, puzzles: [] }
-          groups.set(grpKey, grpNode)
-          colNode.groups.push(grpNode)
-        }
-        grpNode.puzzles.push({ id: p.id, displayName: p.displayName, type: p.type })
-      }
-      return [...collections.values()]
+    treePromise = getPuzzleMap().then((map) => {
+      // Legacy aliases point to the same objects as their official IDs.
+      const puzzles = new Set(map.values())
+      return Array.from(Map.groupBy(puzzles, p => p.group.collection.id), ([collectionId, entries]) => ({
+        id: collectionId, displayName: entries[0].group.collection.displayName,
+        groups: Array.from(Map.groupBy(entries, p => p.group.id), ([id, group]) => ({
+          id, collectionId, displayName: group[0].group.displayName,
+          puzzles: group.map(({ id, displayName, type }) => ({ id, displayName, type })),
+        })),
+      }))
     })
     treePromise.catch(() => { treePromise = null })
   }
   return treePromise
-}
-
-export interface OmPuzzleDetail {
-  id: string
-  displayName: string
-  type: string
-  group: {
-    id: string
-    displayName: string
-    collection: {
-      id: string
-      displayName: string
-    }
-  }
-}
-
-export function fetchPuzzleDetail(puzzleId: string): Promise<OmPuzzleDetail> {
-  return getPuzzleMeta(puzzleId).then((meta) => {
-    if (!meta) throw new Error(`puzzle not found: ${puzzleId}`)
-    const { id, displayName, type, group } = meta
-    return { id, displayName, type, group }
-  })
 }

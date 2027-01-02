@@ -10,7 +10,7 @@ const {USER_GREEN, USER_RED} = await importTs(new URL('../src/components/pareto/
 const score = {overlap: false, trackless: false, looping: true, cost: 40, cycles: 77, area: 9, instructions: 13, height: 3, width: 3, boundingHex: 3, rate: 13, areaINF: null, heightINF: null, widthINF: null, boundingHexINF: null};
 const rec = (id, cost, cycles) => ({id, puzzle: {id: 'P007', type: 'NORMAL'}, score: {...score, cost, cycles}, smartFormattedScore: `${cost}g/${cycles}c`, smartFormattedCategories: null, gif: null, solution: null});
 const sharedWith = records => ({
-  records, recordsReady: true, loading: false, error: null, puzzleType: 'NORMAL', metrics: [],
+  records, recordsReady: true, loading: false, error: null, puzzleType: 'NORMAL',
   puzzleUserRecords: [], userFrontierByManifold: new Map(),
 });
 const chart = (puzzleId, records) => h(ParetoChart, {puzzleId, shared: sharedWith(records), onPlayRecord() {}, onPlayUserSolution() {}, playbackOpen: false});
@@ -57,6 +57,7 @@ test('point selection resets when the puzzle changes or the selected coordinate 
   // Same coordinate on another puzzle must not inherit the open selection.
   await dom.render(chart('P008', [rec('d', 40, 77)]));
   assert.equal(modal(), null, 'puzzle change closes the modal');
+  assert.equal(dom.container.querySelector('.pareto-chart-record-count').textContent, '1 record');
 
   // A vanished coordinate must clear the selection, not just hide the modal:
   // when the point returns the modal must not reopen on its own.
@@ -65,6 +66,7 @@ test('point selection resets when the puzzle changes or the selected coordinate 
   assert.match(dialogText(), /1 record at/);
   await dom.render(chart('P008', []));
   assert.equal(modal(), null);
+  assert.match(dom.container.textContent, /No records yet/);
   await dom.render(chart('P008', [rec('d', 60, 40)]));
   assert.equal(modal(), null, 'a stale selection must not resurrect the modal');
 });

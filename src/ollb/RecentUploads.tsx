@@ -5,9 +5,10 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { RefreshCw } from 'lucide-react'
 import { PageHeader } from '../components/PuzzleWorkspace'
 import { puzzleHash } from '../lib/routes'
+import { LLM_BOARD, llmPages } from '../lib/labels'
 import { getRecent, type Puzzle } from './api'
 import { followReplay, replayHash } from './navigation'
-import { useRequest } from './useRequest'
+import { useRequest } from '../state/useRequest'
 
 function localTime(time: Date) {
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -65,7 +66,7 @@ export function RecentUploads({ menu, puzzles, onPlay }: Props) {
   }
   return (
     <section className="app-content ollb-content">
-      <PageHeader title="Recent uploads" subtitle="Opus Magnum LLM Leaderboard" actions={<>
+      <PageHeader title={llmPages.recent} subtitle={LLM_BOARD} actions={<>
         {menu}
         <Button variant="secondary" size="sm" label="Refresh uploads" icon={<RefreshCw size={14} />}
           isIconOnly isDisabled={!before && !data && !error} onClick={refresh} />
@@ -96,7 +97,7 @@ export function RecentUploads({ menu, puzzles, onPlay }: Props) {
         <section className="app-lazy-wrap">
           {error ? <EmptyState title="Could not load uploads" description={error} actions={<Button label="Retry" onClick={retry} />} />
             : data ? <EmptyState title="No uploads published yet" />
-            : <Spinner label="Loading recent uploads..." />}
+            : <Spinner label="Loading recent uploads…" />}
         </section>
       )}
     </section>

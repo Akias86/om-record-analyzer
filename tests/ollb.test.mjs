@@ -64,6 +64,7 @@ test('one request groups mixed chapters, preserves empty puzzles and links each 
   const dom = createDom(t);
   let target;
   await dom.render(h(Overview, {puzzles, onPlay: hash => {target = hash;}}));
+  assert.match(dom.container.querySelector('header').textContent, /^LLM leaderboard/);
   assert.equal(dom.container.querySelector('header a'), null);
   const tables = dom.container.querySelectorAll('table');
   assert.equal(tables.length, 2);
@@ -88,6 +89,7 @@ test('recent uploads link to the puzzle and replay and refresh only on request',
   const dom = createDom(t);
   let target;
   await dom.render(h(RecentUploads, {puzzles: [puzzle], onPlay: hash => {target = hash;}}));
+  assert.match(dom.container.querySelector('header').textContent, /^LLM leaderboard/);
   assert.equal(dom.container.querySelector('header a'), null);
   const link = dom.container.querySelector('td a');
   assert.equal(fetch.mock.calls[0].arguments[0], '/api/ollb/records/history');
@@ -175,6 +177,7 @@ test('weekly standings use server order, local puzzle metadata and shareable rep
   const {container, render} = createDom(t);
   const play = t.mock.fn();
   await render(h(WeeklyChallenge, {puzzles: [puzzle], onPlay: play}));
+  assert.match(container.querySelector('header').textContent, /^LLM leaderboard/);
   assert.equal(fetch.mock.calls[0].arguments[0], '/api/ollb/challenges/weekly');
   assert.equal(container.querySelector('a[href="#/puzzle/P030b"]').textContent, 'P030b · Life-Sensing Potion');
   assert.deepEqual([...container.querySelectorAll('time')].map(el => Date.parse(el.dateTime)), [weekly.startsAt, weekly.endsAt]);
@@ -348,7 +351,7 @@ test('an old share plays only an exact puzzle and record match, including the la
 });
 
 test('navigation drops stale replies and re-entering a puzzle loads the frontier once', async t => {
-  const {useRequest} = await importTs(new URL('../src/ollb/useRequest.ts', import.meta.url));
+  const {useRequest} = await importTs(new URL('../src/state/useRequest.ts', import.meta.url));
   const dom = createDom(t);
   const first = Promise.withResolvers();
   const calls = [];

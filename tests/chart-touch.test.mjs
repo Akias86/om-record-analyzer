@@ -39,7 +39,7 @@ test('pinchDomain rejects invalid factors and degenerate clamps', () => {
 const score = {overlap: false, trackless: false, looping: true, cost: 40, cycles: 77, area: 9, instructions: 13, height: 3, width: 3, boundingHex: 3, rate: 13, areaINF: null, heightINF: null, widthINF: null, boundingHexINF: null};
 const rec = (id, cost, cycles) => ({id, puzzle: {id: 'P007', type: 'NORMAL'}, score: {...score, cost, cycles}, smartFormattedScore: `${cost}g/${cycles}c`, smartFormattedCategories: null, gif: null, solution: null});
 const sharedWith = records => ({
-  records, recordsReady: true, loading: false, error: null, puzzleType: 'NORMAL', metrics: [],
+  records, recordsReady: true, loading: false, error: null, puzzleType: 'NORMAL',
   puzzleUserRecords: [], userFrontierByManifold: new Map(),
 });
 const records = () => [rec('a', 40, 77), rec('b', 100, 200), rec('c', 60, 120)];

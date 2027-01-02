@@ -18,6 +18,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { useMediaQuery } from '@astryxdesign/core/hooks'
 import { ScatterChart as ScatterChartIcon } from 'lucide-react'
 import { supportsScore } from '../lib/manifold'
+import { localSolutionName } from '../lib/labels'
 import type { ParetoPoint, PointClass } from './pareto/constants'
 import './ParetoChart.css'
 import {
@@ -119,7 +120,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
 
   const userSummaryHeader = (
     <HStack justify="between" vAlign="center" className="pareto-chart-user-summary-header">
-      <Text type="label" size="sm">Your Solutions</Text>
+      <Text type="label" size="sm">Your solutions</Text>
       <Badge variant="neutral" label={s.puzzleUserRecords.length} />
     </HStack>
   )
@@ -145,10 +146,10 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
               <button
                 type="button"
                 className="pareto-chart-user-name"
-                title="Play local solution"
+                title="Replay solution"
                 onClick={() => onPlayUserSolution(r)}
               >
-                {r.solutionName ?? '(unnamed)'}
+                {localSolutionName(r)}
               </button>
             </HStack>
             <span className="pareto-chart-user-score">{parts[0]}</span>
@@ -190,7 +191,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
                   scale={s.xScale}
                   ticks={s.xTicks}
                   tickFormatter={formatTick}
-                  label={{ value: `${s.getLabel(s.xMetric)} →`, position: 'bottom', offset: 8, style: { fill: 'var(--text-h)', fontSize: 12, fontWeight: 600 } }}
+                  label={{ value: `${s.xLabel} →`, position: 'bottom', offset: 8, style: { fill: 'var(--text-h)', fontSize: 12, fontWeight: 600 } }}
                   tick={{ fill: 'var(--text)', fontSize: 11 }}
                 />
                 <YAxis
@@ -201,7 +202,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
                   scale={s.yScale}
                   ticks={s.yTicks}
                   tickFormatter={formatTick}
-                  label={{ value: `${s.getLabel(s.yMetric)} →`, angle: -90, position: 'left', offset: 4, style: { fill: 'var(--text-h)', fontSize: 12, fontWeight: 600 } }}
+                  label={{ value: `${s.yLabel} →`, angle: -90, position: 'left', offset: 4, style: { fill: 'var(--text-h)', fontSize: 12, fontWeight: 600 } }}
                   tick={{ fill: 'var(--text)', fontSize: 11 }}
                 />
                 <ParetoOverlay paretoPoints={s.boundaryPoints} />
@@ -240,7 +241,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
                   cursor={false}
                   isAnimationActive={false}
                   active={selectedPoint !== null ? false : undefined}
-                  content={<CustomTooltip pointMap={s.pointMap} xLabel={s.getLabel(s.xMetric)} yLabel={s.getLabel(s.yMetric)} />}
+                  content={<CustomTooltip pointMap={s.pointMap} xLabel={s.xLabel} yLabel={s.yLabel} />}
                 />
               </ScatterChart>
             </ResponsiveContainer>
@@ -250,10 +251,10 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
 
   // Early returns live after every hook: a loading -> ready transition must
   // not change the hook count (Rules of Hooks).
-  if (s.loading) {
+  if (s.loading || (!s.error && !shared.recordsReady)) {
     return (
       <div className="pareto-chart-container pareto-chart-state-wrap">
-        <Spinner size="lg" label="Loading records..." />
+        <Spinner size="lg" label="Loading records…" />
       </div>
     )
   }
@@ -262,21 +263,13 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
     return (
       <div className="pareto-chart-container">
         <div className="pareto-chart-banner-wrap">
-          <Banner status="error" title="Failed to load records" description={s.error} />
+          <Banner status="error" title="Could not load records" description={s.error} />
         </div>
       </div>
     )
   }
 
-  if (!shared.recordsReady) {
-    return (
-      <div className="pareto-chart-container pareto-chart-state-wrap">
-        <Spinner size="lg" label="Loading records..." />
-      </div>
-    )
-  }
-
-  const emptyFrontier = ollb && !shared.records.length && !s.puzzleUserRecords.length
+  const emptyFrontier = !shared.records.length && !s.puzzleUserRecords.length
   const filterHint = ollb
     ? 'Check the Trackless filter and axis scales in Chart settings.'
     : 'Try widening boolean filters or switching manifolds in Chart settings.'
@@ -294,7 +287,7 @@ function ParetoChart({ puzzleId, shared, onPlayRecord, onPlayUserSolution, playb
               <EmptyState
                 isCompact
                 icon={<ScatterChartIcon size={32} strokeWidth={1.6} />}
-                title={emptyFrontier ? 'No OLLB records yet' : ready ? 'No records match current filters' : 'Select X and Y metrics'}
+                title={emptyFrontier ? 'No records yet' : ready ? 'No records match the current filters' : 'Select X and Y metrics'}
                 description={
                   emptyFrontier ? undefined : ready ? filterHint
                     : 'Choose an X axis and a Y axis in the Chart settings panel to plot the Pareto frontier.'
